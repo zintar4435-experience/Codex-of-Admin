@@ -297,9 +297,8 @@ function showSubFromBtn(btn) {
   }
   currentSubClient = cid;
 
-  // URL формируем относительно текущего origin — это работает и в HTTP, и в HTTPS.
-  // Если панель за reverse-proxy с правильным X-Forwarded-Proto, всё корректно.
-  const subUrl = `${location.origin}/sub/${token}`;
+  const subUrl = subscriptionUrl(token);
+  if (!subUrl) return;
   document.getElementById('sub-link-text').textContent = subUrl;
   renderQR('sub-qr-canvas', subUrl, 220);
   openModal('modal-sub');
@@ -316,7 +315,8 @@ async function rotateSubToken() {
     // Открываем модалку заново уже с новым токеном
     const c = clients.find(x => x.id === currentSubClient);
     if (c) {
-      const subUrl = `${location.origin}/sub/${escapeHtml(r.share_token)}`;
+      const subUrl = subscriptionUrl(r.share_token);
+      if (!subUrl) return;
       document.getElementById('sub-link-text').textContent = subUrl;
       renderQR('sub-qr-canvas', subUrl, 220);
       openModal('modal-sub');

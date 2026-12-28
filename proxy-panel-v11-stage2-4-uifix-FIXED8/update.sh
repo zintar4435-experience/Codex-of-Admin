@@ -43,6 +43,7 @@ XRAY_VERSION="26.3.27"         # https://github.com/XTLS/Xray-core/releases
                                 # Xray ≥24.12 транспорт h2 удалён (миграция
                                 # на XHTTP) — панель h2 больше не предлагает.
 GO_VERSION="1.25.0"             # нужен только для пересборки Caddy
+XCADDY_VERSION="v0.4.7"         # закреплён: @latest тянул бы что угодно
 CADDY_VERSION="v2.10.2"         # последний hotfix в 2.10.x line
                                 # ВАЖНО: НЕ повышать до v2.11.x без
                                 # одновременной проверки совместимости с
@@ -59,6 +60,8 @@ PANEL_DIR="/opt/proxy-panel"
 PANEL_USER="proxypanel"
 ENV_FILE="${PANEL_DIR}/instance/.env"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=server/harden.sh
+source "${SCRIPT_DIR}/server/harden.sh"
 
 # ─────────────────────────────────────────────────────────────
 # ensure_xray_service_unit_safe — чинит /etc/systemd/system/xray.service
@@ -253,11 +256,9 @@ ensure_xray_cert_bridge() {
     # Устанавливает cert-bridge (Caddy→Xray) на существующих установках:
     # каталог /etc/xray/certs, скрипт xray-cert-sync.sh, cron.daily и
     # sudoers-строку. Идемпотентно.
-    local XRAY_USER="xray"
     info "Проверка cert-bridge (сертификаты Caddy → Xray)..."
     mkdir -p /etc/xray/certs
-    chown root:"${XRAY_USER}" /etc/xray/certs 2>/dev/null || true
-    chmod 750 /etc/xray/certs
+    harden_xray_dir
 
     cat > /usr/local/bin/xray-cert-sync.sh <<'CERTSYNC'
 #!/usr/bin/env bash
@@ -355,7 +356,9 @@ Match Group cocssh
     AllowAgentForwarding no
     AllowStreamLocalForwarding no
     PermitTunnel no
-    AllowTcpForwarding yes
+    # Только прямой проброс (-L/-D). Обратный (-R) открывал бы порты на сервере.
+    # Доступ к 127.0.0.1 и внутренним сетям закрывает /etc/coc/coc-guard.nft.
+    AllowTcpForwarding local
     ForceCommand /usr/sbin/nologin
     PasswordAuthentication no
     KbdInteractiveAuthentication no
@@ -553,34 +556,10 @@ update_xray() {
     version_before=$(xray version 2>/dev/null | head -1 || echo "не установлен")
     info "Версия до:  ${version_before}"
 
-    # Скачиваем и проверяем АРХИВ ДО остановки сервиса: если загрузка или
-    # чек-сумма не пройдут, xray продолжит работать на старой версии,
-    # а не останется остановленным.
-    info "Загрузка Xray v${XRAY_VERSION}..."
-    local xray_url="https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-linux-64.zip"
-    # Свежие релизы Xray публикуют чек-суммы в .dgst («SHA2-256= <hex>»);
-    # отдельного .sha256sum больше нет (был до ~24.x).
-    local xray_dgst_url="https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-linux-64.zip.dgst"
-    wget -q -O /tmp/xray.zip      "${xray_url}"
-    wget -q -O /tmp/xray.zip.dgst "${xray_dgst_url}"
-    local xray_sha_expected
-    xray_sha_expected=$(sed -n 's/^SHA2-256= *//p' /tmp/xray.zip.dgst | head -1)
-    [[ -n "${xray_sha_expected}" ]] \
-        || error "В Xray-linux-64.zip.dgst не найдена строка SHA2-256. Обновление прервано."
-    echo "${xray_sha_expected}  /tmp/xray.zip" | sha256sum --check - \
-        || error "Проверка SHA-256 для xray.zip не прошла. Обновление прервано."
-    rm /tmp/xray.zip.dgst
-
-    info "Остановка сервиса xray..."
-    systemctl stop xray
-
-    unzip -q -o /tmp/xray.zip -d /tmp/xray
-    install -m 755 /tmp/xray/xray /usr/local/bin/xray
-    rm -rf /tmp/xray /tmp/xray.zip
-    setcap cap_net_bind_service=+ep /usr/local/bin/xray
-
-    info "Запуск сервиса xray..."
-    systemctl start xray
+    # Скрипт сам проверяет архив до остановки сервиса.
+    install_xray_updater
+    /usr/local/bin/xray-update.sh "${XRAY_VERSION}" \
+        || error "Xray не обновлён, прежняя версия продолжает работать."
 
     local version_after
     version_after=$(xray version 2>/dev/null | head -1 || echo "не определена")
@@ -621,12 +600,9 @@ update_caddy() {
     fi
     info "Используется: $(go version)"
 
-    info "Остановка сервиса caddy..."
-    systemctl stop caddy
-
     info "Установка/обновление xcaddy..."
     GOBIN=/usr/local/bin /usr/local/go/bin/go install \
-        github.com/caddyserver/xcaddy/cmd/xcaddy@latest \
+        github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION} \
         || error "Не удалось установить xcaddy. Проверьте сеть и доступность proxy.golang.org."
 
     info "Сборка Caddy ${CADDY_VERSION} с NaiveProxy плагином (commit ${FORWARDPROXY_VERSION:0:12}, 2-5 мин)..."
@@ -636,9 +612,13 @@ update_caddy() {
 
     HOME=/root /usr/local/bin/xcaddy build "${CADDY_VERSION}" \
         --with github.com/caddyserver/forwardproxy=github.com/klzgrad/forwardproxy@${FORWARDPROXY_VERSION} \
-        --output /usr/local/bin/caddy \
+        --output "${build_dir}/caddy" \
         || error "Не удалось собрать Caddy ${CADDY_VERSION} с NaiveProxy форком (klzgrad/forwardproxy@${FORWARDPROXY_VERSION})."
 
+    # Сервис останавливаем только на время замены файла, а не на всю сборку.
+    info "Остановка сервиса caddy..."
+    systemctl stop caddy
+    install -m 755 "${build_dir}/caddy" /usr/local/bin/caddy
     cd /root
     rm -rf "${build_dir}"
     setcap cap_net_bind_service=+ep /usr/local/bin/caddy
@@ -683,7 +663,7 @@ update_panel() {
 
     # Sanity-check: убеждаемся, что update.sh запущен из корня
     # распакованного архива, а не из произвольного места.
-    for required in requirements.txt run.py app; do
+    for required in requirements.txt requirements.lock run.py app server/harden.sh; do
         if [[ ! -e "${SCRIPT_DIR}/${required}" ]]; then
             error "В каталоге ${SCRIPT_DIR} отсутствует '${required}'.
 Запустите update.sh из корня распакованного архива
@@ -698,11 +678,15 @@ update_panel() {
     # синтакс-ошибки в каком-то одном файле.
     # ─────────────────────────────────────────────────────────────
     info "Pre-flight: компиляция Python и проверка Jinja..."
-    if [[ -x "${PANEL_DIR}/venv/bin/python" ]]; then
-        local PY="${PANEL_DIR}/venv/bin/python"
-    else
-        local PY="python3"
-    fi
+    # Python берём системный: venv прежних версий принадлежал панели, и
+    # запускать его от root нельзя. Jinja2 ставим во временный venv.
+    local pre_dir PY
+    pre_dir="$(mktemp -d)"
+    python3 -m venv "${pre_dir}/v" \
+        && "${pre_dir}/v/bin/pip" install -q --only-binary :all: --require-hashes \
+            -r "${SCRIPT_DIR}/requirements.lock" \
+        || { rm -rf "${pre_dir}"; error "Не удалось скачать зависимости. Панель не тронута."; }
+    PY="${pre_dir}/v/bin/python"
 
     # py_compile: компилирует все .py в SCRIPT_DIR/app — если синтакс
     # битый, упадёт с понятным сообщением. Не трогает /opt/proxy-panel.
@@ -735,6 +719,7 @@ PYCHECK
         error "Pre-flight: один или несколько Jinja-шаблонов содержат ошибки.
 Обновление прервано, текущая установка не тронута."
     fi
+    rm -rf "${pre_dir}"
     info "Pre-flight: код синтаксически валиден."
 
     # Чистим .pyc-артефакты от compileall, чтобы они не уехали в rsync.
@@ -765,7 +750,17 @@ PYCHECK
         fi
     done
 
-    chown -R "${PANEL_USER}:${PANEL_USER}" "${PANEL_DIR}"
+    # Старые установки без домена слушали 0.0.0.0:5000. Новое умолчание —
+    # только 127.0.0.1; чтобы обновление не отрезало владельца, прежний режим
+    # записываем явно и предупреждаем.
+    if [[ -f "${ENV_FILE}" && ! -L "${ENV_FILE}" ]] \
+        && ! grep -q '^GUNICORN_BIND=' "${ENV_FILE}" \
+        && ! grep -qi '^HTTPS_ENABLED=true' "${ENV_FILE}"; then
+        echo "GUNICORN_BIND=0.0.0.0:5000" >> "${ENV_FILE}"
+        warn "Панель открыта по http://IP:5000 без шифрования (как и раньше)."
+        warn "Безопаснее: в ${ENV_FILE} поставьте GUNICORN_BIND=127.0.0.1:5000 и"
+        warn "заходите через ssh -L 5000:127.0.0.1:5000 root@сервер → http://localhost:5000"
+    fi
 
     # Уверяемся, что /etc/logrotate.d/caddy использует copytruncate, а не
     # postrotate-reload. На старых установках там стоял reload — он по
@@ -792,14 +787,24 @@ PYCHECK
     ensure_xray_service_unit_safe
 
     info "Обновление Python-зависимостей..."
-    "${PANEL_DIR}/venv/bin/pip" install -q --upgrade pip
-    "${PANEL_DIR}/venv/bin/pip" install -q -r "${PANEL_DIR}/requirements.txt" gunicorn
+    find "${PANEL_DIR}/app" -name __pycache__ -type d -prune -exec rm -rf {} +
+    if build_panel_venv; then
+        "${PANEL_DIR}/venv/bin/python" -m compileall -q "${PANEL_DIR}/app" "${PANEL_DIR}/run.py" || true
+    else
+        # Прежний venv не запускаем от root: он мог принадлежать панели.
+        warn "Зависимости не обновлены (сеть?) — оставлены прежние."
+    fi
 
     ensure_scheduler_unit
     ensure_panel_workers
     ensure_xray_cert_bridge
     ensure_ssh_engine
     ensure_watchdog
+    install_perms_unit
+    install_xray_updater
+    install_backup_cron
+    install_egress_guard || true
+    harden_code_permissions
 
     info "Запуск сервиса proxy-panel..."
     systemctl start proxy-panel

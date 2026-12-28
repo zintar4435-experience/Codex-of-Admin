@@ -109,8 +109,8 @@ def _check_dns(domain: str) -> bool:
 # админ-сессию с http://IP:5000/setup-progress на https://panel_domain/dashboard
 # после выпуска сертификата.
 #
-# Зачем: куки сессии привязаны к хосту, на котором их выставили (89.169.5.77).
-# При редиректе на myvpstest2.duckdns.org браузер их не отправит, и юзера
+# Зачем: куки сессии привязаны к хосту, на котором их выставили (http://IP:5000).
+# При редиректе на домен панели браузер их не отправит, и юзера
 # выкинет на форму логина. Handoff-токен — это короткоживущий one-shot пароль,
 # который setup-progress (от имени залогиненного админа) запрашивает на HTTP
 # origin'е и подставляет в URL редиректа; принимающий эндпоинт /auth/onboarding-
@@ -260,7 +260,7 @@ def https_status():
     """Проверяет, выпущен ли TLS-сертификат для panel_domain.
 
     Намеренно БЕЗ @login_required: страница setup_progress поллит этот
-    эндпоинт во время онбординга через HTTP origin (89.169.5.77:5000), и
+    эндпоинт во время онбординга через HTTP origin (http://IP:5000), и
     у нас нет надёжной гарантии, что куки доедут (Secure-флаг, рестарт
     сервиса и т.п.). Эндпоинт ничего не пишет в БД и только удаляет
     временное правило ufw на 5000 — то есть «помогает закрыться», что
@@ -411,6 +411,17 @@ def twofa_status():
     })
 
 
+@bp.post("/skip-domain")
+@login_required
+def skip_domain():
+    """«Продолжить без домена»: больше не отправлять на страницу настройки.
+    Домен можно добавить позже: Сервер → Настройки или /setup."""
+    Setting.set("setup_skipped", "1")
+    db.session.commit()
+    log_action("settings.skip_domain")
+    return jsonify({"ok": True, "redirect": "/dashboard"})
+
+
 @bp.post("/2fa/setup")
 @login_required
 @limiter.limit("10 per minute")
@@ -442,7 +453,7 @@ def twofa_enable():
         return jsonify({"error": "2FA уже включена"}), 400
     if not current_user.totp_secret:
         return jsonify({"error": "Сначала выполните setup"}), 400
-    if not totp.verify(current_user.totp_secret, code):
+    if not totp.verify_once(current_user, code):
         return jsonify({"error": "Неверный код. Проверьте время на устройстве."}), 400
     recovery = totp.generate_recovery_codes()
     current_user.set_recovery_codes(recovery)
@@ -456,18 +467,19 @@ def twofa_enable():
 @login_required
 @limiter.limit("10 per minute")
 def twofa_disable():
-    """Отключить 2FA. Требует текущий пароль ИЛИ действующий код 2FA."""
+    """Отключить 2FA. Требует текущий пароль И код 2FA (или резервный).
+
+    Одного пароля мало: 2FA как раз и защищает от того, кто узнал пароль."""
     from app.core import totp
     data = request.get_json(silent=True) or {}
     password = data.get("password", "") or ""
     code = (data.get("code", "") or "").strip()
     if not current_user.totp_enabled:
         return jsonify({"error": "2FA не включена"}), 400
-    ok = (password and current_user.check_password(password)) \
-        or totp.verify(current_user.totp_secret, code) \
-        or current_user.use_recovery_code(code)
-    if not ok:
-        return jsonify({"error": "Нужен текущий пароль или действующий код 2FA"}), 400
+    if not (password and current_user.check_password(password)):
+        return jsonify({"error": "Неверный текущий пароль"}), 400
+    if not (totp.verify_once(current_user, code) or current_user.use_recovery_code(code)):
+        return jsonify({"error": "Нужен действующий код 2FA или резервный код"}), 400
     current_user.totp_enabled = False
     current_user.totp_secret = None
     current_user.recovery_codes = None
@@ -807,7 +819,7 @@ def restart_caddy():
 ALLOWED_SETTINGS = {
     "panel_domain", "acme_email", "xray_log_level",
     "xray_domain_strategy", "xray_api_port", "server_ip",
-    "xray_dns", "xray_dns_query_strategy",
+    "xray_dns", "xray_dns_query_strategy", "xray_access_log",
     # Расположение сервера для режима «За границей» приложения (см.
     # app/core/server_region.py). Xray/Caddy не трогает — влияет только на
     # метку в ссылках клиентов.
@@ -816,7 +828,7 @@ ALLOWED_SETTINGS = {
 
 XRAY_SETTINGS = {
     "xray_log_level", "xray_domain_strategy", "xray_api_port",
-    "xray_dns", "xray_dns_query_strategy",
+    "xray_dns", "xray_dns_query_strategy", "xray_access_log",
 }
 
 # Допустимые значения queryStrategy в секции dns Xray.
@@ -902,6 +914,8 @@ def _validate_setting(key: str, value) -> tuple[bool, str | None, object]:
         if not ok:
             return False, err, None
         return True, None, value
+    if key == "xray_access_log":
+        return True, None, "1" if str(value) in ("1", "true", "True") else "0"
     if key == "server_region":
         # Пусто — значение по умолчанию («не в России»): так ведёт себя любой
         # сервер, где переключатель не трогали. Иначе строго одно из двух.
@@ -934,7 +948,7 @@ def get_settings():
     rows = Setting.query.all()
     # Не отдаём внутренние ключи: одноразовые handoff-токены (auth-bypass)
     # и миграционные маркеры не должны попадать в API-ответ.
-    _hidden = ("handoff:", "migration_")
+    _hidden = ("handoff:", "migration_", "totp_last:")
     return jsonify({r.key: r.value for r in rows
                     if not r.key.startswith(_hidden)})
 

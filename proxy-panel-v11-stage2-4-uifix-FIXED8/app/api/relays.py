@@ -1,4 +1,4 @@
-"""REST API: промежуточные серверы («У меня блокировки»). Логика и формат —
+"""REST API: промежуточные серверы. Логика и формат —
 app/core/relays.py.
 
 Два набора эндпоинтов:
@@ -7,6 +7,7 @@ app/core/relays.py.
     установки и настройки пересылки. Защищены секретным токеном в адресе
     (как подписка), без входа: агенту нечем логиниться.
 """
+import os
 from datetime import datetime, timezone
 
 from flask import Blueprint, Response, abort, jsonify, request
@@ -32,6 +33,7 @@ def _panel_url() -> str:
 
 def _view(r: Relay) -> dict:
     d = r.to_dict()
+    d["quality"] = relays_core.quality_state(r, datetime.now(timezone.utc))
     # Без домена с HTTPS скрипт установки не отдаётся (install.sh → 400) —
     # команду тогда не показываем, чтобы её не запускали впустую.
     has_https = bool((Setting.get("panel_domain", "") or "").strip())
@@ -49,8 +51,44 @@ def overview():
         "ports": relays_core.forward_ports(),
         "panel_https": bool((Setting.get("panel_domain", "") or "").strip()),
         "agent_version": relays_core.AGENT_VERSION,
+        "probe_size": relays_core.PROBE_SIZE,
         "variants": relays_core.variants_enabled(),
+        "sub_domain": relays_core.sub_domain(),
+        "sub_checked": bool(relays_core.checked_sub_domain()),
+        "panel_domain": (Setting.get("panel_domain", "") or "").strip(),
     })
+
+
+@bp.put("/sub-domain")
+@login_required
+def set_sub_domain():
+    data = request.get_json(force=True) or {}
+    value = data.get("domain")
+    domain = (value if isinstance(value, str) else "").strip().lower()
+    if domain:
+        err = relays_core.sub_domain_error(domain)
+        if err:
+            return jsonify({"error": err}), 400
+    if domain != relays_core.sub_domain():
+        Setting.set(relays_core.SUB_DOMAIN_SETTING, domain)
+        Setting.set(relays_core.SUB_CHECKED_SETTING, "")
+        db.session.commit()
+        from app.core.apply_runner import start_apply
+        start_apply("caddy")
+        log_action("relay.sub_domain", target_type="relay", target_id=0,
+                   target_name=domain or "—")
+    return jsonify({"sub_domain": domain})
+
+
+@bp.post("/sub-check")
+@login_required
+@limiter.limit("20 per minute")
+def check_sub_domain():
+    ok, message = relays_core.check_sub_domain()
+    if ok:
+        Setting.set(relays_core.SUB_CHECKED_SETTING, relays_core.sub_domain())
+        db.session.commit()
+    return jsonify({"ok": ok, "message": message})
 
 
 @bp.put("/settings")
@@ -78,11 +116,14 @@ def _clean_host(value) -> tuple[str | None, str | None]:
 @login_required
 def create_relay():
     data = request.get_json(force=True) or {}
-    name = (data.get("name") or "").strip()[:_NAME_MAX] or "Промежуточный сервер"
+    name = (data.get("name") or "").strip()[:_NAME_MAX] or (
+        "Сервер подписки" if data.get("role") == relays_core.ROLE_SUB
+        else "Промежуточный сервер")
     host, err = _clean_host(data.get("host"))
     if err:
         return jsonify({"error": err}), 400
-    r = Relay(name=name, host=host, token=relays_core.new_token(), enabled=True)
+    r = Relay(name=name, host=host, token=relays_core.new_token(), enabled=True,
+              role=relays_core.ROLE_SUB if data.get("role") == relays_core.ROLE_SUB else None)
     db.session.add(r)
     db.session.commit()
     log_action("relay.create", target_type="relay", target_id=r.id, target_name=r.name)
@@ -155,6 +196,26 @@ def agent_install(token: str):
         abort(400)
     return Response(script, mimetype="text/x-shellscript",
                     headers={"Cache-Control": "no-store"})
+
+
+@agent_bp.get("/<token>/probe")
+@limiter.limit("30 per hour")
+def agent_probe(token: str):
+    """Пробные данные для проверки канала (случайные — чтобы не сжимались)."""
+    _relay_by_token(token)
+    return Response(os.urandom(relays_core.PROBE_SIZE),
+                    mimetype="application/octet-stream",
+                    headers={"Cache-Control": "no-store"})
+
+
+@agent_bp.get("/<token>/quality")
+@limiter.limit("60 per hour")
+def agent_quality(token: str):
+    r = _relay_by_token(token)
+    if not relays_core.add_quality_report(r, request.args, datetime.now(timezone.utc)):
+        abort(400)
+    db.session.commit()
+    return Response("ok\n", mimetype="text/plain", headers={"Cache-Control": "no-store"})
 
 
 @agent_bp.get("/<token>/config")

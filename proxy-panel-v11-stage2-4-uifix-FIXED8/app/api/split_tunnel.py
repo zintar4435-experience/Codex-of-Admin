@@ -1,12 +1,11 @@
 """REST API: Split-tunnel lists."""
-import urllib.request
 from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify
 from flask_login import login_required
 from app.models import db, SplitTunnelList
 from app.core.apply_runner import commit_and_start_xray
 from app.core.audit import log_action
-from app.core.url_guard import validate_public_url
+from app.core.url_guard import fetch_public_text, validate_public_url
 
 bp = Blueprint("split_tunnel", __name__)
 
@@ -84,8 +83,7 @@ def refresh_list(lst_id):
     if not ok:
         return jsonify({"error": err}), 400
     try:
-        with urllib.request.urlopen(lst.source_url, timeout=30) as resp:
-            lst.content = resp.read().decode("utf-8", errors="replace")
+        lst.content = fetch_public_text(lst.source_url)
         lst.last_updated = datetime.now(timezone.utc)
         apply_id, err = commit_and_start_xray()
         if err:

@@ -317,6 +317,19 @@ def _build_panel_route(panel_domain: str) -> dict:
     }
 
 
+def _build_sub_routes(domain: str) -> list[dict]:
+    """Имя сервера подписки (core/relays.py): открыт только /sub/, остальное
+    — обычный сайт. Входа в панель на этом имени нет."""
+    return [
+        {
+            "match": [{"host": [domain], "path": ["/sub/*"]}],
+            "handle": [_panel_handler()],
+            "terminal": True,
+        },
+        _build_decoy_site_route([domain]),
+    ]
+
+
 def _build_tls_automation(domains: list[str], *, shared_mode: bool = False) -> dict:
     """ACME automation for all managed domains.
 
@@ -416,6 +429,10 @@ def generate_caddy_config() -> dict:
 
     if panel_domain:
         _add_domain(panel_domain)
+    sub_domain = (Setting.get("sub_domain", "") or "").strip()
+    if sub_domain == panel_domain:
+        sub_domain = ""
+    _add_domain(sub_domain)
 
     # Фильтруем naive-инбаунды + добавляем их domains в SNI-список.
     # routes для них собираем НИЖЕ — после panel-route (см. порядок).
@@ -468,6 +485,8 @@ def generate_caddy_config() -> dict:
 
     if panel_domain:
         routes.append(_build_panel_route(panel_domain))
+    if sub_domain:
+        routes += _build_sub_routes(sub_domain)
 
     # ── Xray «за сайтом» — ДО naive catch-all ──────────────────────────
     # Порядок обязателен: naive-route ловит по методу CONNECT без host-match
@@ -571,7 +590,19 @@ def generate_caddy_config() -> dict:
                         "output": "file",
                         "filename": "/var/log/caddy/access.log",
                     },
-                    "encoder": {"format": "json"},
+                    # Токен подписки (/sub/<токен>) и токен агента — это
+                    # пароли в адресе; в журнал их не пишем.
+                    "encoder": {
+                        "format": "filter",
+                        "wrap": {"format": "json"},
+                        "fields": {
+                            "request>uri": {
+                                "filter": "regexp",
+                                "regexp": "/(sub|relay-agent)/[^/?]+",
+                                "value": "/$1/***",
+                            },
+                        },
+                    },
                     "level": "INFO",
                     "include": ["http.log.access.naive_access"],
                 }

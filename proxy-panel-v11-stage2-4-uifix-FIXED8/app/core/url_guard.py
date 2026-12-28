@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import urllib.error
+import urllib.request
 from urllib.parse import urlparse
 
 
@@ -71,6 +73,36 @@ def validate_public_url(url: str) -> tuple[bool, str | None]:
     return True, None
 
 
+class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
+    """Проверяет и адрес, на который перенаправил сайт: иначе публичный URL
+    мог бы переслать панель на 127.0.0.1 в обход validate_public_url."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        ok, err = validate_public_url(newurl)
+        if not ok:
+            raise urllib.error.URLError(f"перенаправление запрещено: {err}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+# Списки split-tunnel — это текст; 20 МБ с запасом хватает на любой из них.
+MAX_FETCH_BYTES = 20 * 1024 * 1024
+
+
+def fetch_public_text(url: str, timeout: float = 30) -> str:
+    """Скачивает текст с публичного адреса. Бросает исключение при отказе."""
+    ok, err = validate_public_url(url)
+    if not ok:
+        raise ValueError(err)
+    # Прокси из окружения отключаем: он резолвил бы имя сам, мимо проверки.
+    opener = urllib.request.build_opener(
+        _GuardedRedirect, urllib.request.ProxyHandler({}))
+    with opener.open(url.strip(), timeout=timeout) as resp:
+        body = resp.read(MAX_FETCH_BYTES + 1)
+    if len(body) > MAX_FETCH_BYTES:
+        raise ValueError("список больше 20 МБ")
+    return body.decode("utf-8", errors="replace")
+
+
 def _as_ip(value: str):
     try:
         return ipaddress.ip_address(value)
@@ -80,7 +112,8 @@ def _as_ip(value: str):
 
 def _is_blocked(addr) -> bool:
     return (
-        addr.is_private
+        not addr.is_global
+        or addr.is_private
         or addr.is_loopback
         or addr.is_link_local
         or addr.is_multicast

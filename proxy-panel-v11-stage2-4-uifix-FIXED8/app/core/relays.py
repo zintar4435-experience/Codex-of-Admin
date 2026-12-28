@@ -1,5 +1,5 @@
 """
-Промежуточные серверы («У меня блокировки», решение владельца 2026-10-21).
+Промежуточные серверы (решение владельца 2026-10-21).
 
 Зачем. 20–21.10.2026 мобильные операторы (Билайн, Т2) в одном городе
 отрезали соединения с зарубежными серверами — у всех VPN разом, протокол
@@ -15,8 +15,9 @@
     панели, на какой адрес и какие порты пересылать (config_text), и раз в
     пару минут сверяется. Управление — только отсюда.
   • Приложение узнаёт адреса промежуточных серверов из подписки (заголовок
-    subscription_header) и ходит через них, ТОЛЬКО когда пользователь сам
-    включил «У меня блокировки». Автоматически ничего не переключается.
+    subscription_header) и ходит через них само, всегда; не работает ни один —
+    напрямую (решение владельца 2026-12-25). В старых версиях приложения —
+    только с галочкой «У меня блокировки».
   • Кто зайдёт на адрес промежуточного сервера браузером или сканером,
     увидит ровно то же, что на основном: соединение пересылается целиком,
     сертификаты на промежуточном сервере не нужны.
@@ -30,6 +31,7 @@ import ipaddress
 import re
 import secrets
 import urllib.parse
+from datetime import datetime, timezone
 
 from app.models import Inbound, Relay, Setting
 
@@ -45,13 +47,33 @@ RESERVED_PORTS = frozenset({22})
 
 # 2 — счётчик трафика (2026-10-22): агент сообщает панели, сколько байт
 # переслал. Агент версии 1 пересылает как раньше, только без счётчика.
-AGENT_VERSION = "2"
+# 3 — проверка канала до этого сервера (2026-12-26), см. add_quality_report.
+AGENT_VERSION = "3"
+
+# Сколько байт агент скачивает с этого сервера при проверке канала. Одного
+# пинга мало: бывает, что соединение открывается, а данные через первые
+# десятки килобайт замирают.
+PROBE_SIZE = 256 * 1024
+# Проверка идёт раз в 10 минут; старше этого — результату уже не верим.
+QUALITY_MAX_AGE = 30 * 60
 
 # Варианты «через РФ» в подписке для СТОРОННИХ приложений (решение владельца
-# 2026-10-25): на айфоне нашего приложения нет, галочки «У меня блокировки»
-# тоже — человек сам выбирает в своём клиенте сервер «(через РФ)». Настройка
+# 2026-10-25): на айфоне нашего приложения нет, а чужие сами так не умеют
+# — человек сам выбирает в своём клиенте сервер «(через РФ)». Настройка
 # панели, по умолчанию включено ('1').
 VARIANTS_SETTING = "relay_sub_variants"
+
+# Сервер подписки (решение владельца 2026-12-28): отдельный сервер с
+# отдельным именем, который только раздаёт подписку. Технически — тот же
+# пересыльщик (Relay.role = "sub"), но пересылает лишь 443 и 80 (выпуск
+# сертификата), в Coc-Relays и «через РФ» не входит. Имя ведёт (DNS) на него,
+# а отвечает этот сервер (caddy.py: на этом имени открыт только /sub/).
+# Адрес заблокировали — меняются сервер и запись DNS, ссылки прежние.
+ROLE_SUB = "sub"
+SUB_PORTS = [80, 443]
+SUB_DOMAIN_SETTING = "sub_domain"
+# Имя, прошедшее проверку: только с ним панель выдаёт новые ссылки.
+SUB_CHECKED_SETTING = "sub_domain_checked"
 
 
 def new_token() -> str:
@@ -108,6 +130,64 @@ def target_ip() -> str:
     return cache["ip"] if is_valid_host(cache["ip"]) else ""
 
 
+def sub_domain() -> str:
+    return (Setting.get(SUB_DOMAIN_SETTING, "") or "").strip()
+
+
+def checked_sub_domain() -> str:
+    d = sub_domain()
+    return d if d and Setting.get(SUB_CHECKED_SETTING, "") == d else ""
+
+
+def sub_domain_error(domain: str) -> str | None:
+    """Почему имя не годится для сервера подписки. None — годится."""
+    from app.core.input_validators import validate_domain
+    ok, err = validate_domain(domain)
+    if not ok:
+        return err
+    if _is_ipv4(domain):
+        return "Нужно имя, а не IP: у IP не будет сертификата"
+    panel = (Setting.get("panel_domain", "") or "").strip().lower()
+    if not panel:
+        return "Сначала настройте домен панели"
+    # Поддомен не годится: заблокируют домен панели — пропадёт и он, а файл
+    # переездов такую пару не примет (цепочка).
+    if domain == panel or domain.endswith("." + panel):
+        return f"Нужно отдельное имя, не {panel} и не его поддомен"
+    if any((ib.domain or "").strip().lower() == domain for ib in Inbound.query.all()):
+        return "Это имя уже занято подключением"
+    return None
+
+
+def check_sub_domain() -> tuple[bool, str]:
+    """Проверить весь путь: имя → сервер подписки → этот сервер."""
+    import socket
+    import requests
+    domain = sub_domain()
+    if not domain:
+        return False, "Имя не задано"
+    hosts = {r.public_host for r in Relay.query.filter_by(role=ROLE_SUB, enabled=True)
+             if is_valid_host(r.public_host)}
+    if not hosts:
+        return False, "Сервер подписки ещё не на связи — выполните на нём команду установки"
+    try:
+        found = {i[4][0] for i in socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)}
+    except OSError:
+        return False, f"Имя {domain} не находится — проверьте запись у регистратора"
+    if not found <= hosts:
+        return False, (f"Имя {domain} ведёт на {', '.join(sorted(found))}, а должно на "
+                       f"{', '.join(sorted(hosts))}. Исправили недавно — подождите до часа")
+    try:
+        r = requests.get(f"https://{domain}/sub/check", timeout=10, allow_redirects=False)
+    except requests.exceptions.SSLError:
+        return False, "Сертификат ещё не выпущен — подождите пару минут и проверьте снова"
+    except requests.RequestException:
+        return False, "Сервер подписки не отвечает на порту 443 — проверьте его файрвол"
+    if r.headers.get("Coc-Sub") != "1":
+        return False, "Отвечает не эта панель — подождите пару минут и проверьте снова"
+    return True, "Работает"
+
+
 def _is_ipv4(value: str) -> bool:
     try:
         return isinstance(ipaddress.ip_address(value), ipaddress.IPv4Address)
@@ -126,14 +206,19 @@ def is_valid_host(value: str) -> bool:
 
 def _active_relays() -> list[tuple[str, str]]:
     """(имя, адрес) включённых промежуточных серверов с годным адресом, живые
-    свежее — раньше, без повторов адреса."""
-    relays = Relay.query.filter_by(enabled=True).all()
+    свежее — раньше, с плохим каналом — в конце, без повторов адреса."""
+    relays = [r for r in Relay.query.filter_by(enabled=True).all()
+              if r.role != ROLE_SUB]
     out: list[tuple[str, str]] = []
 
     def freshness(r: Relay):
         return r.last_seen.timestamp() if r.last_seen else 0.0
 
-    for r in sorted(relays, key=freshness, reverse=True):
+    now = datetime.now(timezone.utc)
+    relays.sort(key=freshness, reverse=True)
+    # Плохие не убираем: проверка могла ошибиться, а запасной путь нужен.
+    relays.sort(key=lambda r: quality_state(r, now) == "bad")
+    for r in relays:
         h = r.public_host
         if is_valid_host(h) and h not in [x[1] for x in out]:
             out.append((r.name, h))
@@ -162,7 +247,7 @@ def is_own_app(user_agent: str | None) -> bool:
     """Запрос подписки от приложения Codex of Connect (User-Agent
     «codex-of-connect/<версия>», у старых — «/0.1»). Ему варианты «через РФ»
     не нужны: адреса промежуточных серверов оно берёт из заголовка Coc-Relays
-    и включает их галочкой «У меня блокировки»."""
+    и выбирает само."""
     return (user_agent or "").strip().lower().startswith("codex-of-connect")
 
 
@@ -209,11 +294,12 @@ def config_text(relay: Relay) -> str:
     jq). enabled=0 — пересылку снять."""
     target = target_ip()
     enabled = relay.enabled
+    ports = SUB_PORTS if relay.role == ROLE_SUB else forward_ports()
     lines = [
         f"format={FORMAT_VERSION}",
         f"enabled={1 if enabled else 0}",
         f"target={target if enabled else ''}",
-        f"ports={','.join(str(p) for p in forward_ports()) if enabled else ''}",
+        f"ports={','.join(str(p) for p in ports) if enabled else ''}",
     ]
     return "\n".join(lines) + "\n"
 
@@ -248,6 +334,46 @@ def add_traffic_report(relay: Relay, epoch, up, down, now) -> bool:
     if relay.traffic_since is None:
         relay.traffic_since = now
     return True
+
+
+_SMALL_INT = re.compile(r"^[0-9]{1,9}$")
+
+
+def add_quality_report(relay: Relay, args, now) -> bool:
+    """Отчёт агента о канале «промежуточный → этот сервер»: sent/recv —
+    пробные соединения, rtt — средняя задержка (мс), bytes — сколько пробных
+    данных дошло (нет — не измерялось). Кривой отчёт игнорируем."""
+    def num(key):
+        v = args.get(key) or ""
+        return int(v) if _SMALL_INT.match(v) else None
+
+    sent, recv = num("sent"), num("recv")
+    if not sent or recv is None or recv > sent:
+        return False
+    got = num("bytes")
+    relay.quality_loss = round(100 * (sent - recv) / sent)
+    relay.quality_rtt = num("rtt") if recv else None
+    relay.quality_bytes = None if got is None else min(got, PROBE_SIZE)
+    relay.quality_at = now
+    return True
+
+
+def quality_state(relay: Relay, now) -> str | None:
+    """ok / warn / bad; None — проверки не было или она устарела."""
+    at = relay.quality_at
+    if at is None or relay.quality_loss is None:
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    if (now - at).total_seconds() > QUALITY_MAX_AGE:
+        return None
+    got = relay.quality_bytes
+    if relay.quality_loss >= 20 or (got is not None and got < PROBE_SIZE):
+        return "bad"
+    # Одна потеря из двадцати (5%) — случайность.
+    if relay.quality_loss >= 10 or (relay.quality_rtt or 0) >= 250:
+        return "warn"
+    return "ok"
 
 
 def reset_traffic(relay: Relay, now) -> None:
@@ -452,6 +578,52 @@ echo "coc-relay: пересылка на $target, порты $set_ports"
 SYNC
 chmod 755 /usr/local/bin/coc-relay-sync
 
+cat > /usr/local/bin/coc-relay-check <<'CHECK'
+#!/usr/bin/env bash
+# Проверка канала до основного сервера: задержка, потери и пробная передача
+# данных. Результат уходит в панель. На пересылку не влияет.
+set -euo pipefail
+. /etc/coc-relay/env
+STATE=/etc/coc-relay/rules.nft
+[ -f "$STATE" ] || exit 0
+
+target=$(sed -n 's/.*dnat to \([0-9.]*\).*/\1/p' "$STATE" | head -n 1)
+ports=$(sed -n 's/.*dport { \([0-9, ]*\) } dnat to .*/\1/p' "$STATE" | head -n 1)
+[ -n "$target" ] && [ -n "$ports" ] || exit 0
+port=${ports%%,*}
+case ", $ports," in *", 443,"*) port=443;; esac
+
+# Соединяемся с тем же портом, что и приложение: обычный ping хостеры часто
+# закрывают. Первый пакет ядро повторяет через секунду, поэтому «не успел за
+# 0.9 с» — это потерянный пакет.
+sent=20; recv=0; sum=0
+for _ in $(seq "$sent"); do
+  t=$(timeout 0.9 bash -c '
+    a=${EPOCHREALTIME/[.,]/}
+    exec 3<>"/dev/tcp/$1/$2" || exit 1
+    b=${EPOCHREALTIME/[.,]/}
+    echo $((b - a))' _ "$target" "$port" 2>/dev/null) || t=""
+  if [[ "$t" =~ ^[0-9]+$ ]]; then
+    recv=$((recv + 1)); sum=$((sum + t))
+  fi
+  sleep 0.3
+done
+report="sent=$sent&recv=$recv"
+[ "$recv" = 0 ] || report="$report&rtt=$((sum / recv / 1000))"
+
+# Пробная передача — именно с того адреса, куда идёт пересылка.
+out=$(curl -4 -s --max-time 20 --connect-to "::$target:" -o /dev/null \
+  -w '%{http_code} %{size_download}' "$PANEL_URL/relay-agent/$TOKEN/probe" || true)
+code=${out%% *}; got=${out##* }; got=${got%%[.,]*}
+# Другой код — ответила не проверка (старая панель, лимит): не судим.
+case "$code" in 200|000) report="$report&bytes=${got:-0}";; esac
+
+curl -4 -sS --max-time 20 --retry 3 --retry-delay 10 -o /dev/null \
+  "$PANEL_URL/relay-agent/$TOKEN/quality?$report" || true
+echo "coc-relay: проверка канала: $report"
+CHECK
+chmod 755 /usr/local/bin/coc-relay-check
+
 cat > /etc/sysctl.d/99-coc-relay.conf <<'SYSCTL'
 net.ipv4.ip_forward = 1
 SYSCTL
@@ -480,9 +652,34 @@ OnUnitActiveSec=2min
 WantedBy=timers.target
 UNIT
 
+cat > /etc/systemd/system/coc-relay-check.service <<'UNIT'
+[Unit]
+Description=Codex of Connect relay: check the link to the main server
+Wants=network-online.target
+After=network-online.target coc-relay.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/coc-relay-check
+UNIT
+
+cat > /etc/systemd/system/coc-relay-check.timer <<'UNIT'
+[Unit]
+Description=Codex of Connect relay: periodic link check
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 systemctl daemon-reload
 systemctl enable --now coc-relay.timer >/dev/null
 systemctl start coc-relay.service || true
+systemctl enable --now coc-relay-check.timer >/dev/null
+systemctl start --no-block coc-relay-check.service || true
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
   echo

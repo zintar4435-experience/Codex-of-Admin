@@ -463,6 +463,12 @@
       </select>
       <div class="form-text">Как резолвить домены. UseIPv4 полезно, если у сервера нет рабочего IPv6.</div>
     </div>
+    <div class="form-group">
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer">
+        <input type="checkbox" id="c-xray-access"> Вести журнал посещений Xray (access.log)
+      </label>
+      <div class="form-text">Записывает, кто и к каким сайтам подключался. Включайте только на время диагностики.</div>
+    </div>
   </div>
 
   <!-- Внешний вид: переключатель темы оформления.
@@ -818,7 +824,7 @@ async function loadXrayVersions() {
       row.innerHTML = `<span class="text-dim">Установлена последняя версия (v${v.current})</span>`;
     }
   } catch(e) {
-    row.innerHTML = `<span class="text-dim">Не удалось проверить: ${e.message}</span>`;
+    row.innerHTML = `<span class="text-dim">Не удалось проверить: ${escapeHtml(e.message)}</span>`;
   }
 }
 
@@ -863,6 +869,7 @@ async function loadConfig() {
     document.getElementById('c-xray-port').value      = s.xray_api_port || '10085';
     document.getElementById('c-xray-dns').value          = s.xray_dns || '';
     document.getElementById('c-xray-dns-strategy').value = s.xray_dns_query_strategy || 'UseIP';
+    document.getElementById('c-xray-access').checked     = s.xray_access_log === '1';
 
     // Снимок, чтобы после сохранения понять, какие сервисы рестартить
     configSnapshot = {
@@ -952,8 +959,10 @@ function twofaCancel() { loadTwofa(); }
 async function twofaDisable() {
   const pw = prompt('Введите текущий пароль для отключения 2FA:');
   if (pw === null) return;
+  const code = prompt('Код из приложения-аутентификатора (или резервный код):');
+  if (code === null) return;
   try {
-    await api('POST', '/api/system/2fa/disable', { password: pw });
+    await api('POST', '/api/system/2fa/disable', { password: pw, code });
     toast('2FA отключена');
     loadTwofa();
   } catch (e) { toast(e.message, 'error'); }
@@ -973,6 +982,7 @@ async function saveConfig() {
     xray_api_port:        document.getElementById('c-xray-port').value,
     xray_dns:                document.getElementById('c-xray-dns').value.trim(),
     xray_dns_query_strategy: document.getElementById('c-xray-dns-strategy').value,
+    xray_access_log:         document.getElementById('c-xray-access').checked ? '1' : '0',
   };
 
   // Caddy перезапускаем только если действительно поменялся домен или ACME-email.
@@ -1156,7 +1166,7 @@ async function loadAudit(reset = false) {
     renderAudit(r.entries);
     updateAuditPagination();
   } catch(e) {
-    tb.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--danger);padding:20px">Ошибка: ${e.message}</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--danger);padding:20px">Ошибка: ${escapeHtml(e.message)}</td></tr>`;
   }
 }
 

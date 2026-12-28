@@ -21,7 +21,8 @@ def setup_progress():
 @bp.get("/dashboard")
 @login_required
 def dashboard():
-    if not Setting.get("panel_domain"):
+    # Домен необязателен: «Продолжить без домена» на странице настройки.
+    if not Setting.get("panel_domain") and Setting.get("setup_skipped") != "1":
         return redirect(url_for("views.setup"))
     return render_template("pages/dashboard.html")
 

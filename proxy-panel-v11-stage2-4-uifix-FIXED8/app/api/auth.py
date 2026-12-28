@@ -1,11 +1,30 @@
 """Auth blueprint — login/logout."""
+from datetime import datetime, timedelta, timezone
+
 from flask import Blueprint, request, jsonify, redirect, url_for, render_template, flash
 from flask_login import login_user, logout_user, login_required, current_user
-from app.models import db, User
+from app.models import db, AuditLog, User
 from app.core.audit import log_action
 from app import limiter
 
 bp = Blueprint("auth", __name__)
+
+
+# Подбор пароля. Limiter считает запросы в памяти КАЖДОГО воркера отдельно,
+# поэтому неудачи дополнительно считаем по журналу действий — он общий и
+# переживает перезапуск. Блокируем адрес, а не логин: иначе посторонний мог бы
+# закрыть вход самому владельцу.
+MAX_FAILED_LOGINS = 10
+FAILED_WINDOW = timedelta(minutes=15)
+
+
+def _too_many_failures() -> bool:
+    since = datetime.now(timezone.utc) - FAILED_WINDOW
+    return AuditLog.query.filter(
+        AuditLog.action == "auth.login_failed",
+        AuditLog.ip == request.remote_addr,
+        AuditLog.timestamp >= since,
+    ).count() >= MAX_FAILED_LOGINS
 
 
 @bp.get("/login")
@@ -18,6 +37,13 @@ def login_page():
 @bp.post("/login")
 @limiter.limit("10 per minute")
 def login():
+    if _too_many_failures():
+        msg = "Слишком много неудачных попыток. Подождите 15 минут."
+        if request.is_json:
+            return jsonify({"error": msg}), 429
+        flash(msg, "danger")
+        return redirect(url_for("auth.login_page"))
+
     data = request.get_json(silent=True) or request.form
     username = data.get("username", "").strip()
     password = data.get("password", "")
@@ -43,7 +69,7 @@ def login():
             flash("Введите код двухфакторной аутентификации", "warning")
             return redirect(url_for("auth.login_page"))
         from app.core import totp
-        ok = totp.verify(user.totp_secret, code)
+        ok = totp.verify_once(user, code)
         if not ok and user.use_recovery_code(code):
             ok = True
             db.session.commit()

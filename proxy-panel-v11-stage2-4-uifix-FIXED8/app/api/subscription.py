@@ -24,6 +24,13 @@ from app.core import relays as relays_core
 bp = Blueprint("subscription", __name__)
 
 
+@bp.get("/check")
+def check():
+    """Метка для проверки сервера подписки (core/relays.check_sub_domain)."""
+    return Response("ok\n", mimetype="text/plain",
+                    headers={"Coc-Sub": "1", "Cache-Control": "no-store"})
+
+
 @bp.get("/<token>")
 def subscription(token: str):
     # Базовая защита от мусорных запросов: токен — это UUID, длина 36.
@@ -74,7 +81,7 @@ def subscription(token: str):
             links.append(link)
 
     # Сторонним приложениям (айфон и др.) — ещё и копии серверов «(через РФ)»
-    # через промежуточные серверы: галочки «У меня блокировки» у них нет,
+    # через промежуточные серверы: сами они их выбирать не умеют,
     # человек выбирает такой сервер сам. Нашему приложению — без дублей.
     if not relays_core.is_own_app(request.headers.get("User-Agent")):
         try:
@@ -105,8 +112,8 @@ def subscription(token: str):
         # запрещено её кэшировать.
         "Cache-Control": "no-store, no-cache, must-revalidate",
     }
-    # Промежуточные серверы для режима «У меня блокировки» в приложении
-    # Codex of Connect (app/core/relays.py). Чужие клиенты заголовок
+    # Промежуточные серверы для приложения Codex of Connect
+    # (app/core/relays.py). Чужие клиенты заголовок
     # игнорируют; без промежуточных серверов его нет вовсе.
     try:
         relays_header = relays_core.subscription_header()

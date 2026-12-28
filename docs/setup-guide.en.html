@@ -298,13 +298,16 @@
     <li>The installer <b>showed the admin login and password at the end of installation</b> — in the “ВОЙТИ В ПАНЕЛЬ” (Log in to the panel) box. Save them: the password is shown once. If you lost it, set a new one on the server:
       <pre class="cmd"><span class="who">on the server</span><code>/opt/proxy-panel/venv/bin/python /opt/proxy-panel/run.py --create-admin --username admin --password 'NEW_PASSWORD'</code></pre>
     </li>
-    <li>Open <span class="path">http://SERVER-IP:5000</span> and log in with those credentials.</li>
+    <li>The panel is closed to the outside; you log in through an SSH tunnel. Run this on your computer and keep the window open:
+      <pre class="cmd"><span class="who">on your computer</span><code>ssh -L 5000:127.0.0.1:5000 root@SERVER-IP</code></pre>
+    </li>
+    <li>Open <span class="path">http://localhost:5000</span> and log in with those credentials. No domain? Press “Продолжить без домена” (Continue without a domain) and skip the rest of this section.</li>
     <li>In the panel settings enter the panel domain — <span class="path">panel.example.com</span>.</li>
     <li>Save. The panel gets a certificate and moves to <span class="path">https://panel.example.com</span> by itself.</li>
     <li>Make sure it opens at the new address, and only then go further.</li>
   </ol>
   <div class="note"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg></span>
-  <p>Port <span class="path">5000</span> is the <b>emergency entrance that bypasses the domain</b>. Close it (section 04) only after the panel opens at <span class="path">https://panel.example.com</span> — if something goes wrong with the domain, it will be your only way back in.</p></div>
+  <p>The SSH tunnel is also the <b>emergency entrance that bypasses the domain</b>: if something goes wrong with the domain, the panel still opens through it.</p></div>
 </section>
 
 <section id="p4">
@@ -312,7 +315,7 @@
   <p>Three things worth doing the same day, not “some day”.</p>
   <ol class="steps">
     <li><b>Turn on two-factor authentication</b> in the panel settings. This is the main protection: passwords get guessed, the second factor doesn’t.</li>
-    <li><b>Close port 5000.</b> After the move to HTTPS it is no longer needed, and while it’s open it is a way into the admin panel that bypasses the domain:
+    <li><b>Close port 5000</b> if you opened it to the outside (<span class="path">PP_OPEN_IP=1</span>) or installed an older version. Login through the SSH tunnel keeps working:
       <pre class="cmd"><span class="who">on the server</span><code>sudo ufw delete allow 5000/tcp</code></pre>
     </li>
     <li><b>If your host has its own firewall</b>, leave only 22, 80 and 443 open.</li>
@@ -481,11 +484,12 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
 
 <section id="p6g">
   <div class="kicker"><span class="num">06·G</span><h2>Relay servers — when a carrier cuts connections</h2></div>
-  <p>Sometimes a mobile carrier in some city cuts connections to foreign servers — for all VPNs at once, regardless of protocol. For this case the app has an <b>«У меня блокировки»</b> (I have blocks) checkbox: the phone connects to an inexpensive server <b>in Russia</b>, which simply passes the stream on to your main server.</p>
+  <p>Sometimes a mobile carrier in some city cuts connections to foreign servers — for all VPNs at once, regardless of protocol. A relay server helps here: the phone connects to an inexpensive server <b>in Russia</b>, which simply passes the stream on to your main server.</p>
   <ul class="clean">
     <li>The relay server <b>decrypts nothing and knows no keys</b>: encryption runs from the phone to the main server. The user keeps the same key and the same internet address.</li>
     <li>No certificates, domains or panel are needed on the relay server. It is managed only from here, from the main server’s panel.</li>
-    <li>The app goes through a relay <b>only when the user ticks the checkbox</b>. Nothing switches by itself.</li>
+    <li>If there is a relay server, the app <b>always uses it by itself</b>. If none of them works, it connects directly. The user can pick a particular relay in the settings but cannot turn them off.</li>
+    <li>So the traffic of <b>all</b> users goes through the relay: make sure its speed and the host’s traffic limit are enough.</li>
   </ul>
 
   <h3 style="margin:22px 0 8px">What you need</h3>
@@ -501,13 +505,15 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
       <pre class="cmd"><span class="who">on the relay server</span><code>curl -fsSL https://panel.example.com/relay-agent/…/install.sh | sudo bash</code></pre>
     </li>
     <li>In a couple of minutes the panel shows <b>«на связи»</b> (online) and the server’s address.</li>
-    <li>Done. The apps get the address when the subscription updates (automatically every few hours, or with the refresh button in the app). The user just ticks «У меня блокировки».</li>
+    <li>Done. The apps get the address when the subscription updates (automatically every few hours, or with the refresh button in the app). The user does not need to do anything. In older app versions, tick “I have blocks” under the big button.</li>
   </ol>
 
   <ul class="clean">
-    <li>The ports of enabled connections are forwarded. <b>Port 22 is never forwarded</b> — the relay server’s own ssh lives there. So SSH connections on port 22 go directly; the app knows this and warns the user.</li>
+    <li>The ports of enabled connections are forwarded. <b>Port 22 is never forwarded</b> — the relay server’s own ssh lives there. So SSH connections on port 22 go directly.</li>
     <li>Turned off or deleted the server in the panel — forwarding on it is removed by itself within a couple of minutes.</li>
     <li>If the panel is temporarily unreachable, the relay server <b>keeps forwarding</b> with the last settings, including after a reboot.</li>
+    <li><b>Link to the main server.</b> Every 10 minutes the relay measures latency, packet loss and a test data transfer to the main server. A relay with a bad link goes to the end of the queue for the app. If it says to repeat the install command, update the agent.</li>
+    <li><b>Subscription server.</b> On the same page you can add a separate server (in any country) that only serves subscriptions. It needs its own domain with an A record pointing to that server. Order: add the server, run the install command on it, point the domain to it, save the name, press “Check”.</li>
     <li><b>Traffic counter.</b> The table shows how much each relay server has forwarded: ↑ from users, ↓ back, since which date — and a button to reset it. The relay server’s host usually shows about <b>twice as much</b>: every byte passes through the server twice, in and out.</li>
     <li><b>To update the agent</b> on a relay server, run the same install command again. If the «Трафик» (Traffic) column says «повторите команду установки» (repeat the install command), the agent is old and doesn’t count traffic (forwarding still works).</li>
   </ul>

@@ -1446,6 +1446,18 @@
     // часто идут внутрь HTML-атрибутов (title="…", data-token="…").
     // Раньше функция была продублирована в security.html и server.html —
     // теперь одна на всю панель, поэтому доступна всем страницам.
+    // Ссылка подписки. Берём домен панели, а не location.origin: панель
+    // могли открыть через SSH-туннель, и ссылка на localhost у клиента
+    // не заработала бы. Нет публичного адреса — возвращаем null.
+    const PUBLIC_BASE_URL = {{ public_base_url()|tojson }};
+    function subscriptionUrl(token) {
+      if (!PUBLIC_BASE_URL) {
+        toast('Подписка заработает после подключения домена. Пока выдайте клиенту обычную ссылку.', 'error');
+        return null;
+      }
+      return `${PUBLIC_BASE_URL}/sub/${encodeURIComponent(token)}`;
+    }
+
     function escapeHtml(s) {
       return String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')

@@ -38,19 +38,47 @@ def _code_at(secret: str, counter: int) -> str:
 
 def verify(secret: str, code: str, at: float | None = None) -> bool:
     """Проверка кода с допуском ±_WINDOW окон. Сравнение постоянного времени."""
+    return matched_step(secret, code, at) is not None
+
+
+def matched_step(secret: str, code: str, at: float | None = None) -> int | None:
+    """Номер 30-секундного окна, которому соответствует код, или None."""
     if not secret or not code:
-        return False
+        return None
     code = code.strip().replace(" ", "")
-    if not code.isdigit() or len(code) != _DIGITS:
-        return False
+    if not (code.isascii() and code.isdigit()) or len(code) != _DIGITS:
+        return None
     now = int((at if at is not None else time.time()) // _STEP)
     for w in range(-_WINDOW, _WINDOW + 1):
         try:
             if hmac.compare_digest(_code_at(secret, now + w), code):
-                return True
+                return now + w
         except Exception:
-            return False
-    return False
+            return None
+    return None
+
+
+def verify_once(user, code: str, at: float | None = None) -> bool:
+    """Как verify, но каждый код принимается ОДИН раз (RFC 6238, п. 5.2):
+    подсмотренный код нельзя использовать повторно, пока он ещё действует.
+
+    Номер последнего окна хранится в settings — он общий для всех воркеров.
+    Запись условная (UPDATE ... WHERE меньше), поэтому из двух одновременных
+    входов с одним кодом пройдёт только один. Коммитит сессию БД.
+    """
+    from sqlalchemy import text
+    from app.models import db
+    step = matched_step(user.totp_secret, code, at)
+    if step is None:
+        return False
+    key = f"totp_last:{user.id}"
+    db.session.execute(
+        text("INSERT OR IGNORE INTO settings (key, value) VALUES (:k, '0')"), {"k": key})
+    res = db.session.execute(
+        text("UPDATE settings SET value = :s WHERE key = :k AND CAST(value AS INTEGER) < :n"),
+        {"s": str(step), "k": key, "n": step})
+    db.session.commit()
+    return res.rowcount == 1
 
 
 def provisioning_uri(secret: str, account: str, issuer: str = "ProxyPanel") -> str:

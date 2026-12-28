@@ -19,15 +19,16 @@
     <span class="card-title">Как это работает</span>
   </div>
   <div class="rl-note">
-    Когда мобильный оператор режет соединения с зарубежными серверами, пользователь включает в приложении
-    <b>«У меня блокировки»</b>: телефон подключается к промежуточному серверу в России, а тот просто передаёт
-    поток на <b>этот</b> сервер. Ключи и адрес выхода в интернет у пользователя не меняются, шифрование идёт
+    Помогает, когда мобильный оператор режет соединения с зарубежными серверами: телефон подключается к
+    промежуточному серверу в России, а тот просто передаёт поток на <b>этот</b> сервер. Приложение ходит через
+    него <b>само и всегда</b>, пока он есть в подписке; если не работает ни один — подключается напрямую.
+    Значит, через промежуточный сервер идёт трафик всех пользователей приложения. Ключи и адрес выхода в интернет у пользователя не меняются, шифрование идёт
     от телефона до этого сервера — промежуточный сервер ничего не видит и ключей не знает.
   </div>
   <div class="rl-steps">
     <div class="rl-step"><b>1. Добавьте сервер</b>Нажмите «Добавить» — панель выдаст команду установки.</div>
     <div class="rl-step"><b>2. Запустите команду</b>На промежуточном сервере (Ubuntu/Debian, от root). Дальше он сам сверяется с панелью.</div>
-    <div class="rl-step"><b>3. Готово</b>Приложение получит адрес при обновлении подписки. Пользователю — только галочка «У меня блокировки».</div>
+    <div class="rl-step"><b>3. Готово</b>Приложение получит адрес при обновлении подписки. Пользователю делать ничего не нужно (в старых версиях — галочка «У меня блокировки»).</div>
   </div>
   <div class="rl-note" style="margin-top:10px" id="rl-target"></div>
 </div>
@@ -39,15 +40,45 @@
   </div>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Имя</th><th>Адрес для приложения</th><th>Связь</th><th>Трафик</th><th>Включён</th><th></th></tr></thead>
+      <thead><tr><th>Имя</th><th>Адрес для приложения</th><th>Связь</th><th>Канал до основного</th><th>Трафик</th><th>Включён</th><th></th></tr></thead>
       <tbody id="relays-tbody"></tbody>
     </table>
+  </div>
+  <div class="rl-note" style="margin-top:8px">
+    Канал до основного — раз в 10 минут промежуточный сервер сам измеряет задержку, потери и скачивает
+    с этого сервера пробные 256 КБ. С плохим каналом он уходит в конец очереди для приложения. Участок от
+    телефона до промежуточного сервера так не проверить.
   </div>
   <div class="rl-note" style="margin-top:8px">
     Трафик — сколько промежуточный сервер переслал: ↑ от пользователей к этому серверу, ↓ обратно.
     Хостинг промежуточного сервера считает по-своему: каждый байт проходит через него дважды
     (пришёл и ушёл), поэтому в кабинете хостера цифра может быть примерно вдвое больше.
   </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <span class="card-title">Сервер подписки</span>
+    <button class="btn btn-primary btn-sm" onclick="openRelayModal(null, 'sub')"><i class="bi bi-plus-lg"></i> Добавить сервер</button>
+  </div>
+  <div class="rl-note">
+    Отдельный сервер, который только раздаёт подписку: VPN через него не идёт. Он может стоять в любой
+    стране, лишь бы открывался у всех ваших людей. Обращаются к нему по имени, поэтому если его адрес
+    заблокируют, достаточно поставить другой сервер и поменять запись имени — ссылки у людей останутся прежними.
+  </div>
+  <div class="table-wrap" style="margin-top:8px">
+    <table>
+      <thead><tr><th>Имя</th><th>Адрес</th><th>Связь</th><th>Канал до основного</th><th>Трафик</th><th>Включён</th><th></th></tr></thead>
+      <tbody id="subs-tbody"></tbody>
+    </table>
+  </div>
+  <label class="form-label" style="margin-top:12px">Имя для подписки (отдельный домен, не домен панели)</label>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <input type="text" class="form-control" id="sub-domain" maxlength="253" placeholder="example.net" style="max-width:340px">
+    <button class="btn btn-outline" onclick="saveSubDomain()">Сохранить</button>
+    <button class="btn btn-outline" id="sub-check" onclick="checkSub()">Проверить</button>
+  </div>
+  <div class="rl-note" style="margin-top:8px" id="sub-status"></div>
 </div>
 
 <div class="card">
@@ -59,8 +90,8 @@
     <span>
       <b>Добавлять в подписку серверы «через РФ»</b>
       <div class="rl-note" style="margin-top:4px">
-        В приложении Codex of Connect для этого есть галочка «У меня блокировки». У других приложений
-        (на айфоне — Streisand, V2Box, Shadowrocket и т. п.) её нет: им подписка отдаёт ещё и копии
+        Приложение Codex of Connect выбирает промежуточный сервер само. Другие приложения
+        (на айфоне — Streisand, V2Box, Shadowrocket и т. п.) так не умеют: им подписка отдаёт ещё и копии
         VLESS-серверов с пометкой «(через РФ)» — человек сам выбирает такой сервер, когда оператор режет связь.
         Ключи перевыдавать не нужно: копии появятся при обновлении подписки. NaiveProxy так не работает,
         SSH на 22-м порту — тоже. Приложению Codex of Connect копии не отдаются.
@@ -93,6 +124,8 @@
 <script>
 let state = {relays: [], target: '', ports: [], panel_https: true, agent_version: '', variants: true};
 let editId = null;
+let newRole = 'vpn';
+let subLoaded = false;
 
 async function load() {
   try {
@@ -127,12 +160,60 @@ function render() {
       + (state.ports.length ? '<code>' + state.ports.join(', ') + '</code>' : '<span class="text-danger">нет включённых подключений</span>')
       + '. Порт 22 не пересылается никогда (на нём ssh самого промежуточного сервера).';
   }
-  const tb = document.getElementById('relays-tbody');
-  if (!state.relays.length) {
-    tb.innerHTML = '<tr><td colspan="6" class="text-dim">Пока нет. Нажмите «Добавить».</td></tr>';
+  renderRows('relays-tbody', state.relays.filter(r => r.role !== 'sub'));
+  renderRows('subs-tbody', state.relays.filter(r => r.role === 'sub'));
+  renderSub();
+}
+
+function renderSub() {
+  if (!subLoaded) {
+    document.getElementById('sub-domain').value = state.sub_domain || '';
+    subLoaded = true;
+  }
+  const el = document.getElementById('sub-status');
+  if (!state.sub_domain) {
+    el.textContent = 'Имя не задано: подписка раздаётся с домена панели.';
+  } else if (!state.sub_checked) {
+    el.textContent = 'Имя сохранено, но не проверено: новые ссылки пока выдаются с доменом панели.';
+  } else {
+    el.innerHTML = 'Проверено: новые ссылки выдаются с этим именем. Чтобы перевести тех, у кого приложение уже стоит, '
+      + 'запустите на GitHub «Domain moves» со строкой <code>' + escapeHtml(state.panel_domain + ' ' + state.sub_domain)
+      + '</code>. Если раньше уже были переезды, добавьте старые домены в ту же строку через «;», каждый — сразу на новое имя.';
+  }
+}
+
+async function saveSubDomain() {
+  try {
+    const r = await api('PUT', '/api/relays/sub-domain', {domain: document.getElementById('sub-domain').value.trim()});
+    document.getElementById('sub-domain').value = r.sub_domain;
+    toast('Сохранено');
+    load();
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+}
+
+async function checkSub() {
+  const b = document.getElementById('sub-check');
+  b.disabled = true;
+  try {
+    const r = await api('POST', '/api/relays/sub-check');
+    toast(r.message, r.ok ? undefined : 'error');
+    await load();
+    if (!r.ok) document.getElementById('sub-status').textContent = r.message;
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+  b.disabled = false;
+}
+
+function renderRows(tbodyId, relays) {
+  const tb = document.getElementById(tbodyId);
+  if (!relays.length) {
+    tb.innerHTML = '<tr><td colspan="7" class="text-dim">Пока нет.</td></tr>';
     return;
   }
-  tb.innerHTML = state.relays.map(r => {
+  tb.innerHTML = relays.map(r => {
     const seen = ago(r.last_seen);
     const link = seen
       ? `<span class="badge ${seen.ok ? 'badge-active' : 'badge-warn'}">${escapeHtml(seen.text)}</span>`
@@ -148,6 +229,7 @@ function render() {
       <td><b>${escapeHtml(r.name)}</b>${cmd}</td>
       <td>${host}</td>
       <td>${link}</td>
+      <td>${qualityCell(r)}</td>
       <td>${trafficCell(r)}</td>
       <td><input type="checkbox" ${r.enabled ? 'checked' : ''} onchange="toggleRelay(${r.id}, this.checked)"></td>
       <td style="white-space:nowrap">
@@ -163,6 +245,27 @@ function fmtBytes(n) {
   if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' КБ';
   if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' МБ';
   return (n / 1024 / 1024 / 1024).toFixed(2) + ' ГБ';
+}
+
+function qualityCell(r) {
+  if (!r.agent_version) return '<span class="text-dim">—</span>';
+  if (Number(r.agent_version) < 3) {
+    return '<span class="text-dim" style="font-size:12px">не проверяется —<br>повторите команду установки</span>';
+  }
+  if (!r.quality) return '<span class="text-dim">нет свежей проверки</span>';
+  const label = {ok: 'хороший', warn: 'так себе', bad: 'плохой'}[r.quality];
+  const cls = {ok: 'badge-active', warn: 'badge-warn', bad: 'badge-inactive'}[r.quality];
+  const parts = [];
+  if (r.quality_rtt !== null) parts.push(`задержка ${r.quality_rtt} мс`);
+  parts.push(`потери ${r.quality_loss}%`);
+  let data = '';
+  if (r.quality_bytes !== null) {
+    data = r.quality_bytes >= state.probe_size
+      ? '<br>данные проходят'
+      : `<br><span class="text-danger">данные обрываются: дошло ${fmtBytes(r.quality_bytes)} из ${fmtBytes(state.probe_size)}</span>`;
+  }
+  return `<span class="badge ${cls}">${label}</span>
+    <div style="font-size:12px;line-height:1.5">${parts.join(' · ')}${data}</div>`;
 }
 
 function trafficCell(r) {
@@ -194,10 +297,12 @@ function copyCmd(id) {
   if (r && r.install_command) copyText(r.install_command);
 }
 
-function openRelayModal(id) {
+function openRelayModal(id, role) {
   editId = id || null;
+  newRole = role || 'vpn';
   const r = editId ? state.relays.find(x => x.id === editId) : null;
-  document.getElementById('relay-modal-title').textContent = r ? 'Промежуточный сервер' : 'Новый промежуточный сервер';
+  document.getElementById('relay-modal-title').textContent = r ? 'Сервер'
+    : newRole === 'sub' ? 'Новый сервер подписки' : 'Новый промежуточный сервер';
   document.getElementById('r-name').value = r ? r.name : '';
   document.getElementById('r-host').value = r && r.host ? r.host : '';
   openModal('modal-relay');
@@ -210,7 +315,7 @@ async function saveRelay() {
   };
   try {
     if (editId) await api('PUT', `/api/relays/${editId}`, body);
-    else await api('POST', '/api/relays/', body);
+    else await api('POST', '/api/relays/', {...body, role: newRole});
     closeModal('modal-relay');
     toast(editId ? 'Сохранено' : 'Добавлено — скопируйте команду установки');
     load();

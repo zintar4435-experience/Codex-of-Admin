@@ -506,6 +506,38 @@ def _build_external_outbound(ext: ExternalOutbound) -> dict | None:
 # Routing builder
 # ---------------------------------------------------------------------------
 
+# Протоколы, по которым подключаются клиенты. dokodemo-door сюда не входит:
+# его цель задаёт владелец, а не клиент.
+_CLIENT_PROTOCOLS = frozenset({"vmess", "vless", "trojan", "shadowsocks", "socks", "http"})
+
+_PRIVATE_CIDRS = [
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+    "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+    "::/128", "::1/128", "fc00::/7", "fe80::/10",
+]
+
+
+def build_private_guard_rules(inbounds: list["Inbound"]) -> list[dict]:
+    """Запрет клиентам обращаться к самому серверу и его внутренней сети.
+
+    Без него любой владелец ключа просил бы соединить его с 127.0.0.1:2019 и
+    получал управление Caddy без пароля (а через него — и вход в панель).
+    Правила идут ПЕРВЫМИ: широкое ручное правило «всё напрямую» не должно их
+    обходить. Диапазоны заданы явно, а не geoip:private, чтобы защита не
+    зависела от наличия geoip.dat. Имена, ведущие на 127.0.0.1, при стратегии
+    AsIs дополнительно закрывает файрвол (server/coc-guard.nft).
+    """
+    tags = [ib.tag for ib in inbounds if ib.protocol in _CLIENT_PROTOCOLS]
+    if not tags:
+        return []
+    return [
+        {"type": "field", "inboundTag": tags,
+         "domain": ["domain:localhost"], "outboundTag": "block"},
+        {"type": "field", "inboundTag": tags,
+         "ip": list(_PRIVATE_CIDRS), "outboundTag": "block"},
+    ]
+
+
 def _build_routing_rules(
     db_rules: list[RoutingRule],
     split_lists: list[SplitTunnelList],
@@ -696,6 +728,8 @@ def generate_xray_config() -> dict:
         xray_inbounds_db, {b["tag"] for b in balancers},
     ))
 
+    xray_routing_rules[:0] = build_private_guard_rules(xray_inbounds_db)
+
     # Always route Stats API to api outbound
     xray_routing_rules.insert(0, {
         "type": "field",
@@ -711,7 +745,11 @@ def generate_xray_config() -> dict:
     config = {
         "log": {
             "loglevel": log_level,
-            "access": "/var/log/xray/access.log",
+            # Журнал посещений (кто и куда подключался) по умолчанию не
+            # ведём: для работы он не нужен, а утечка раскрыла бы друзей.
+            # Включается на время диагностики в настройках сервера.
+            "access": ("/var/log/xray/access.log"
+                       if Setting.get("xray_access_log", "0") == "1" else "none"),
             "error": "/var/log/xray/error.log",
         },
         "api": api_section,

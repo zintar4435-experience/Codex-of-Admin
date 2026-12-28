@@ -256,9 +256,8 @@ def _enforce_limits():
 
 def _update_split_tunnel_lists():
     """Fetch updated IP/domain lists from configured URLs."""
-    import urllib.request
     from app.models import db, SplitTunnelList
-    from app.core.url_guard import validate_public_url
+    from app.core.url_guard import fetch_public_text, validate_public_url
 
     app = _get_app()
     with app.app_context():
@@ -275,8 +274,7 @@ def _update_split_tunnel_lists():
                 log.warning("Пропущен split-tunnel список %r: %s", lst.name, err)
                 continue
             try:
-                with urllib.request.urlopen(lst.source_url, timeout=30) as resp:
-                    content = resp.read().decode("utf-8", errors="replace")
+                content = fetch_public_text(lst.source_url)
                 lst.content = content
                 lst.last_updated = datetime.now(timezone.utc)
                 log.info("Updated split-tunnel list '%s' (%d bytes)", lst.name, len(content))

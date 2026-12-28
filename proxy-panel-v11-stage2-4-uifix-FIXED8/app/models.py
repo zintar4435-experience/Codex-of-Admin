@@ -521,15 +521,15 @@ class SplitTunnelList(db.Model):
 
 
 # ---------------------------------------------------------------------------
-# Промежуточные серверы («У меня блокировки»)
+# Промежуточные серверы
 # ---------------------------------------------------------------------------
 
 class Relay(db.Model):
     """Промежуточный сервер в России: «немой» пересыльщик портов на ЭТОТ
     (основной) сервер. Ничего не расшифровывает — шифрование идёт от
     телефона до основного сервера, у пользователя тот же ключ и тот же
-    IP на выходе. Приложение ходит через него, только когда пользователь
-    сам включил «У меня блокировки». Подробнее — app/core/relays.py.
+    IP на выходе. Приложение ходит через него само (старые версии — с
+    галочкой «У меня блокировки»). Подробнее — app/core/relays.py.
     """
     __tablename__ = "relays"
 
@@ -543,6 +543,9 @@ class Relay(db.Model):
     host = db.Column(db.String(64), nullable=True)
     detected_ip = db.Column(db.String(64), nullable=True)
     enabled = db.Column(db.Boolean, default=True)
+    # "sub" — сервер подписки: пересылает только сайт (443 и 80), в списки
+    # VPN не попадает. Пусто — обычный промежуточный сервер.
+    role = db.Column(db.String(8), nullable=True)
     last_seen = db.Column(db.DateTime, nullable=True)
     agent_version = db.Column(db.String(32), nullable=True)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
@@ -556,6 +559,12 @@ class Relay(db.Model):
     counter_up = db.Column(db.BigInteger, default=0)
     counter_down = db.Column(db.BigInteger, default=0)
     counter_epoch = db.Column(db.String(32), nullable=True)
+    # Последняя проверка канала до этого сервера (агент версии 3+):
+    # потери в %, задержка в мс, сколько пробных байт дошло.
+    quality_at = db.Column(db.DateTime, nullable=True)
+    quality_loss = db.Column(db.Integer, nullable=True)
+    quality_rtt = db.Column(db.Integer, nullable=True)
+    quality_bytes = db.Column(db.Integer, nullable=True)
 
     @property
     def public_host(self) -> str:
@@ -574,12 +583,16 @@ class Relay(db.Model):
             "host": self.host,
             "detected_ip": self.detected_ip,
             "public_host": self.public_host,
+            "role": self.role or "vpn",
             "enabled": self.enabled,
             "last_seen": last.isoformat() if last else None,
             "agent_version": self.agent_version,
             "traffic_up": self.traffic_up or 0,
             "traffic_down": self.traffic_down or 0,
             "traffic_since": since.isoformat() if since else None,
+            "quality_loss": self.quality_loss,
+            "quality_rtt": self.quality_rtt,
+            "quality_bytes": self.quality_bytes,
         }
 
 

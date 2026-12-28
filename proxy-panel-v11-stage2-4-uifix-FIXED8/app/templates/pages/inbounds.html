@@ -663,7 +663,7 @@ async function loadInbClients(ibId) {
     cls.forEach(c => { clientInb[c.id] = ibId; });
     renderInbClients(ibId);
   } catch (e) {
-    if (panel) panel.innerHTML = `<div class="text-danger" style="font-size:13px">Ошибка загрузки: ${e.message}</div>`;
+    if (panel) panel.innerHTML = `<div class="text-danger" style="font-size:13px">Ошибка загрузки: ${escapeHtml(e.message)}</div>`;
   }
 }
 
@@ -757,7 +757,8 @@ function showSubFromBtn(btn) {
     if (c) { found = c; break; }
   }
   currentSubClient = found ? found.id : null;
-  const subUrl = `${location.origin}/sub/${token}`;
+  const subUrl = subscriptionUrl(token);
+  if (!subUrl) return;
   document.getElementById('sub-link-text').textContent = subUrl;
   renderQR('sub-qr-canvas', subUrl, 220);
   openModal('modal-sub');
@@ -769,7 +770,8 @@ async function rotateSubToken() {
     const r = await api('POST', `/api/clients/${currentSubClient}/rotate-token`);
     toast('URL подписки обновлён');
     await reloadAfterClient(currentSubClient);
-    const subUrl = `${location.origin}/sub/${escapeHtml(r.share_token)}`;
+    const subUrl = subscriptionUrl(r.share_token);
+    if (!subUrl) return;
     document.getElementById('sub-link-text').textContent = subUrl;
     renderQR('sub-qr-canvas', subUrl, 220);
     openModal('modal-sub');

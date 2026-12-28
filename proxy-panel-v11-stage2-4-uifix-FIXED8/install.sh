@@ -82,6 +82,7 @@ XRAY_VERSION="26.3.27"          # https://github.com/XTLS/Xray-core/releases
                                  # Xray ≥24.12 транспорт h2 удалён (миграция
                                  # на XHTTP) — панель h2 больше не предлагает.
 GO_VERSION="1.25.0"              # нужен для xcaddy
+XCADDY_VERSION="v0.4.7"          # закреплён: @latest тянул бы что угодно
 CADDY_VERSION="v2.10.2"          # последний hotfix в 2.10.x line
                                  # ВАЖНО: НЕ повышать до v2.11.x без
                                  # одновременной проверки совместимости с
@@ -116,13 +117,21 @@ ENV_FILE="${PANEL_DIR}/instance/.env"
 # Делаем это в самом начале — до любых системных изменений.
 # Иначе скрипт молча устанавливает Caddy/Xray и падает позже на pip.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-for required in requirements.txt run.py app server/coc-ssh-sync.py; do
+for required in requirements.txt requirements.lock run.py app server/coc-ssh-sync.py server/harden.sh; do
     if [[ ! -e "${SCRIPT_DIR}/${required}" ]]; then
         error "В каталоге ${SCRIPT_DIR} отсутствует '${required}'.
 Запустите install.sh из корня распакованного архива
 (там должны лежать install.sh, run.py, requirements.txt и app/)."
     fi
 done
+
+# shellcheck source=server/harden.sh
+source "${SCRIPT_DIR}/server/harden.sh"
+
+# Все загрузки — в случайный каталог 0700: в предсказуемый путь в /tmp любой
+# локальный пользователь мог бы заранее подложить свой файл.
+WORK_TMP="$(mktemp -d)"
+trap 'rm -rf "${WORK_TMP}"' EXIT
 
 # ── 1. Системные зависимости ──────────────────────────────────
 # Ждём освобождения dpkg/apt: на свежем сервере часто крутится фоновый
@@ -149,7 +158,7 @@ run apt-get install -y -qq \
     curl wget git unzip jq rsync \
     python3 python3-pip python3-venv \
     sqlite3 \
-    ufw logrotate
+    ufw logrotate nftables
 
 # ── 2. Системные пользователи и директории ───────────────────
 info "Создание системных пользователей..."
@@ -184,19 +193,19 @@ fi
 
 if [[ "${need_go:-0}" == "1" ]]; then
     info "Установка Go ${GO_VERSION} для сборки Caddy..."
-    download "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" /tmp/go.tar.gz
+    download "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" "${WORK_TMP}/go.tar.gz"
     GO_SHA256_URL="https://dl.google.com/go/go${GO_VERSION}.linux-amd64.tar.gz.sha256"
-    download "${GO_SHA256_URL}" /tmp/go.tar.gz.sha256
+    download "${GO_SHA256_URL}" "${WORK_TMP}/go.tar.gz.sha256"
     if ! $DRY_RUN; then
-        echo "$(cat /tmp/go.tar.gz.sha256)  /tmp/go.tar.gz" | sha256sum --check \
+        echo "$(cat "${WORK_TMP}/go.tar.gz.sha256")  ${WORK_TMP}/go.tar.gz" | sha256sum --check \
             || error "Проверка SHA-256 для go.tar.gz не прошла. Прерываем установку."
-        rm /tmp/go.tar.gz.sha256
+        rm "${WORK_TMP}/go.tar.gz.sha256"
     else
-        echo "[dry-run] sha256sum --check /tmp/go.tar.gz"
+        echo "[dry-run] sha256sum --check go.tar.gz"
     fi
     run rm -rf /usr/local/go
-    run tar -C /usr/local -xzf /tmp/go.tar.gz
-    run rm /tmp/go.tar.gz
+    run tar -C /usr/local -xzf "${WORK_TMP}/go.tar.gz"
+    run rm "${WORK_TMP}/go.tar.gz"
     export PATH="/usr/local/go/bin:$PATH"
     run bash -c 'echo export PATH="/usr/local/go/bin:\$PATH" >> /etc/profile'
 fi
@@ -221,7 +230,7 @@ info "Сборка caddy ${CADDY_VERSION} с NaiveProxy плагином (commit
 if ! $DRY_RUN; then
     info "Установка xcaddy..."
     GOBIN=/usr/local/bin /usr/local/go/bin/go install \
-        github.com/caddyserver/xcaddy/cmd/xcaddy@latest \
+        github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION} \
         || error "Не удалось установить xcaddy. Проверьте сеть и доступность proxy.golang.org."
 
     BUILD_DIR=$(mktemp -d)
@@ -308,16 +317,34 @@ fi
 # ── 3. Xray ───────────────────────────────────────────────────
 info "Установка Xray ${XRAY_VERSION}..."
 XRAY_URL="https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-linux-64.zip"
-download "${XRAY_URL}" /tmp/xray.zip
-run unzip -o /tmp/xray.zip -d /tmp/xray \
-    || error "Не удалось распаковать /tmp/xray.zip."
-run install -m 755 /tmp/xray/xray /usr/local/bin/xray
-run rm -rf /tmp/xray /tmp/xray.zip
+download "${XRAY_URL}" "${WORK_TMP}/xray.zip"
+download "${XRAY_URL}.dgst" "${WORK_TMP}/xray.zip.dgst"
+if ! $DRY_RUN; then
+    xray_sha=$(sed -n 's/^SHA2-256= *//p' "${WORK_TMP}/xray.zip.dgst" | head -1 | tr -d '\r')
+    [[ "${xray_sha}" =~ ^[0-9a-fA-F]{64}$ ]] || error "Нет контрольной суммы Xray. Прерываем установку."
+    echo "${xray_sha}  ${WORK_TMP}/xray.zip" | sha256sum --check --status - \
+        || error "Проверка SHA-256 для Xray не прошла. Прерываем установку."
+fi
+run unzip -o "${WORK_TMP}/xray.zip" -d "${WORK_TMP}/xray" \
+    || error "Не удалось распаковать архив Xray."
+run install -m 755 "${WORK_TMP}/xray/xray" /usr/local/bin/xray
+run rm -rf "${WORK_TMP}/xray" "${WORK_TMP}/xray.zip"
 
 run mkdir -p /usr/local/share/xray
-download "https://github.com/v2fly/geoip/releases/latest/download/geoip.dat" \
+# Гео-базы обновляются ежедневно, версию не закрепляем, но сумму сверяем.
+fetch_geo() {
+    local url="$1" file="$2" dest="$3"
+    download "${url}/${file}" "${WORK_TMP}/${file}"
+    download "${url}/${file}.sha256sum" "${WORK_TMP}/${file}.sha256sum"
+    if ! $DRY_RUN; then
+        (cd "${WORK_TMP}" && sha256sum --check --status "${file}.sha256sum") \
+            || error "Проверка SHA-256 для ${file} не прошла. Прерываем установку."
+    fi
+    run install -m 644 "${WORK_TMP}/${file}" "${dest}"
+}
+fetch_geo "https://github.com/v2fly/geoip/releases/latest/download" geoip.dat \
     /usr/local/share/xray/geoip.dat
-download "https://github.com/v2fly/domain-list-community/releases/latest/download/dlc.dat" \
+fetch_geo "https://github.com/v2fly/domain-list-community/releases/latest/download" dlc.dat \
     /usr/local/share/xray/geosite.dat
 
 run mkdir -p /etc/xray /var/log/xray
@@ -331,8 +358,7 @@ write_file /etc/xray/config.json <<'EOF'
 EOF
 
 run setcap cap_net_bind_service=+ep /usr/local/bin/xray
-run chown -R "${XRAY_USER}:${PANEL_USER}" /etc/xray
-run chmod -R 775 /etc/xray
+run harden_xray_dir
 run chown -R "${XRAY_USER}:${XRAY_USER}" /var/log/xray
 run chmod -R 750 /var/log/xray
 
@@ -371,43 +397,7 @@ fi
 
 # ── 4. Updater-скрипт для Xray ───────────────────────────────
 info "Установка xray-update.sh..."
-write_file /usr/local/bin/xray-update.sh <<'UPDATER'
-#!/usr/bin/env bash
-# Вызывается панелью через sudo: xray-update.sh <version>
-set -euo pipefail
-
-VERSION="${1:-}"
-[[ -z "${VERSION}" ]] && { echo "Использование: xray-update.sh <version>"; exit 1; }
-
-XRAY_URL="https://github.com/XTLS/Xray-core/releases/download/v${VERSION}/Xray-linux-64.zip"
-# Свежие релизы Xray публикуют чек-суммы в файле .dgst (строки вида
-# «SHA2-256= <hex>»); отдельного .sha256sum больше нет (был до ~24.x).
-XRAY_DGST_URL="https://github.com/XTLS/Xray-core/releases/download/v${VERSION}/Xray-linux-64.zip.dgst"
-
-echo "Скачивание Xray v${VERSION}..."
-wget -q -O /tmp/xray-upd.zip          "${XRAY_URL}"       || { echo "Ошибка загрузки архива"; exit 1; }
-if wget -q -O /tmp/xray-upd.zip.dgst "${XRAY_DGST_URL}" 2>/dev/null; then
-    EXPECTED=$(sed -n 's/^SHA2-256= *//p' /tmp/xray-upd.zip.dgst | head -1)
-    [[ -n "${EXPECTED}" ]] || { echo "В .dgst не найдена строка SHA2-256"; rm -f /tmp/xray-upd.zip /tmp/xray-upd.zip.dgst; exit 1; }
-    echo "${EXPECTED}  /tmp/xray-upd.zip" | sha256sum --check - \
-        || { echo "Проверка SHA-256 не прошла"; rm -f /tmp/xray-upd.zip /tmp/xray-upd.zip.dgst; exit 1; }
-    rm /tmp/xray-upd.zip.dgst
-else
-    echo "Предупреждение: .dgst для v${VERSION} недоступен, проверка пропущена"
-    rm -f /tmp/xray-upd.zip.dgst
-fi
-
-unzip -q -o /tmp/xray-upd.zip -d /tmp/xray-upd
-systemctl stop xray
-install -m 755 /tmp/xray-upd/xray /usr/local/bin/xray
-setcap cap_net_bind_service=+ep /usr/local/bin/xray
-rm -rf /tmp/xray-upd /tmp/xray-upd.zip
-systemctl start xray
-
-echo "Xray обновлён до v${VERSION}"
-UPDATER
-run chmod 755 /usr/local/bin/xray-update.sh
-run chown root:root /usr/local/bin/xray-update.sh
+run install_xray_updater
 
 # ── Cert-bridge: сертификаты Caddy → Xray ────────────────────
 # Xray-инбаунд с TLS (Trojan/VLESS+TLS) не может читать сертификаты Caddy
@@ -415,9 +405,6 @@ run chown root:root /usr/local/bin/xray-update.sh
 # с правами 640 root:xray. Запускается по cron.daily (продление) и панелью
 # через sudo при создании TLS-инбаунда.
 info "Установка cert-bridge (сертификаты Caddy → Xray)..."
-run mkdir -p /etc/xray/certs
-run chown root:"${XRAY_USER}" /etc/xray/certs
-run chmod 750 /etc/xray/certs
 
 write_file /usr/local/bin/xray-cert-sync.sh <<'CERTSYNC'
 #!/usr/bin/env bash
@@ -518,7 +505,9 @@ Match Group cocssh
     AllowAgentForwarding no
     AllowStreamLocalForwarding no
     PermitTunnel no
-    AllowTcpForwarding yes
+    # Только прямой проброс (-L/-D). Обратный (-R) открывал бы порты на сервере.
+    # Доступ к 127.0.0.1 и внутренним сетям закрывает /etc/coc/coc-guard.nft.
+    AllowTcpForwarding local
     # Шелл-сессию, если её всё же откроют, обрываем немедленно. Проброс
     # портов идёт отдельными каналами и от ForceCommand не зависит.
     ForceCommand /usr/sbin/nologin
@@ -697,19 +686,34 @@ if ! $DRY_RUN; then
     done
 fi
 
-run chown -R "${PANEL_USER}:${PANEL_USER}" "${PANEL_DIR}"
-
-# Python venv. Удаляем старый venv перед созданием — гарантия чистой
-# установки зависимостей, если предыдущий запуск install.sh упал
-# на середине и оставил битый venv.
-run rm -rf "${PANEL_DIR}/venv"
-run python3 -m venv "${PANEL_DIR}/venv"
-run "${PANEL_DIR}/venv/bin/pip" install -q --upgrade pip
-run "${PANEL_DIR}/venv/bin/pip" install -q -r "${PANEL_DIR}/requirements.txt" gunicorn
+# Python venv собирается от root и панели недоступен на запись.
+if ! $DRY_RUN; then
+    build_panel_venv || error "Не удалось установить Python-зависимости. Проверьте сеть."
+    "${PANEL_DIR}/venv/bin/python" -m compileall -q "${PANEL_DIR}/app" "${PANEL_DIR}/run.py" || true
+    harden_code_permissions
+else
+    echo "[dry-run] venv из requirements.lock; код root:root, instance ${PANEL_USER}"
+fi
 
 # instance dir
 run mkdir -p "${PANEL_DIR}/instance"
 run chown "${PANEL_USER}:${PANEL_USER}" "${PANEL_DIR}/instance"
+
+# Как открыть панель до появления домена.
+#   по умолчанию   — только через SSH-туннель: домен не нужен, пароль зашифрован,
+#                    порт 5000 из интернета не виден;
+#   PP_OPEN_IP=1   — тестовый режим: вход по http://IP:5000. Пароль идёт БЕЗ
+#                    шифрования; порт открывается только адресу, с которого
+#                    вы сейчас подключены по SSH.
+PANEL_BIND="127.0.0.1:5000"
+OPEN_IP=false
+if [[ "${PP_OPEN_IP:-0}" == "1" ]]; then
+    OPEN_IP=true
+    PANEL_BIND="0.0.0.0:5000"
+fi
+# Адрес, с которого подключён администратор (sudo его иногда скрывает).
+ADMIN_IP="${PP_ADMIN_IP:-$(who -m --ips 2>/dev/null | awk '{print $NF}' || true)}"
+[[ "${ADMIN_IP}" =~ ^[0-9a-fA-F.:]+$ && "${ADMIN_IP}" == *[.:]* ]] || ADMIN_IP=""
 
 # Сгенерировать SECRET_KEY и записать в .env
 if ! $DRY_RUN; then
@@ -717,6 +721,7 @@ if ! $DRY_RUN; then
     cat > "${ENV_FILE}" <<EOF
 SECRET_KEY=${SECRET_KEY}
 HTTPS_ENABLED=false
+GUNICORN_BIND=${PANEL_BIND}
 EOF
     chmod 600 "${ENV_FILE}"
     chown "${PANEL_USER}:${PANEL_USER}" "${ENV_FILE}"
@@ -756,8 +761,7 @@ User=${PANEL_USER}
 WorkingDirectory=${PANEL_DIR}
 Environment=HOME=/home/proxypanel
 EnvironmentFile=${ENV_FILE}
-ExecStartPre=+/bin/chown -R ${PANEL_USER}:${PANEL_USER} ${PANEL_DIR}/instance
-ExecStart=/bin/sh -c 'exec ${PANEL_DIR}/venv/bin/gunicorn --bind "\$\${GUNICORN_BIND:-0.0.0.0:5000}" --workers 2 --threads 4 --timeout 30 run:app'
+ExecStart=/bin/sh -c 'exec ${PANEL_DIR}/venv/bin/gunicorn --bind "\$\${GUNICORN_BIND:-127.0.0.1:5000}" --workers 2 --threads 4 --timeout 30 run:app'
 ExecStartPost=/bin/sh -c 'for i in 1 2 3 4 5; do curl -sf http://127.0.0.1:5000/api/system/health && exit 0; sleep 2; done; exit 1'
 Restart=on-failure
 RestartSec=5s
@@ -769,7 +773,7 @@ else
     echo "[dry-run] write /etc/systemd/system/proxy-panel.service"
 fi
 
-run systemctl daemon-reload
+run install_perms_unit
 run systemctl enable proxy-panel
 
 # systemd unit для фонового шедулера
@@ -807,9 +811,17 @@ run ufw default allow outgoing
 run ufw allow ssh
 run ufw allow 80/tcp
 run ufw allow 443/tcp
-run ufw allow 5000/tcp  # temporary for initial setup
+if $OPEN_IP; then
+    if [[ -n "${ADMIN_IP}" ]]; then
+        run ufw allow from "${ADMIN_IP}" to any port 5000 proto tcp
+    else
+        warn "Ваш адрес определить не удалось — порт 5000 открывается ВСЕМ. Задайте PP_ADMIN_IP."
+        run ufw allow 5000/tcp
+    fi
+fi
 run ufw --force enable
 info "UFW настроен"
+run install_egress_guard || true
 
 # ── 7. Logrotate ─────────────────────────────────────────────
 write_file /etc/logrotate.d/xray <<'EOF'
@@ -848,15 +860,7 @@ write_file /etc/logrotate.d/caddy <<'EOF'
 EOF
 
 # ── 8. Резервное копирование БД (cron) ───────────────────────
-write_file /etc/cron.daily/proxy-panel-backup <<'EOF'
-#!/bin/bash
-BACKUP_DIR="/opt/proxy-panel/instance/backups"
-DB="/opt/proxy-panel/instance/panel.db"
-mkdir -p "$BACKUP_DIR"
-sqlite3 "$DB" ".backup $BACKUP_DIR/panel-$(date +%Y%m%d).db"
-ls -t "$BACKUP_DIR"/panel-*.db | tail -n +8 | xargs -r rm
-EOF
-run chmod +x /etc/cron.daily/proxy-panel-backup
+run install_backup_cron
 
 # ── 9. Создать первого админа ─────────────────────────────────
 if ! $DRY_RUN; then
@@ -913,21 +917,29 @@ SERVER_IP=${SERVER_IP:-"<ваш-IP>"}
 echo -e "${GREEN}╔══════════════════════════════════════════════════════╗${NC}"
 echo -e "${GREEN}║              ProxyPanel установлен!                  ║${NC}"
 echo -e "${GREEN}╠══════════════════════════════════════════════════════╣${NC}"
-echo -e "${GREEN}║${NC}  Панель доступна на:  http://${SERVER_IP}:5000      ${GREEN}║${NC}"
+if $OPEN_IP; then
+echo -e "${GREEN}║${NC}  Панель (ТЕСТОВЫЙ режим, без шифрования):"
+echo -e "${GREEN}║${NC}    http://${SERVER_IP}:5000"
+echo -e "${GREEN}║${NC}    доступ: ${ADMIN_IP:-с любого адреса}"
+else
+echo -e "${GREEN}║${NC}  Как открыть панель (домен не нужен):"
+echo -e "${GREEN}║${NC}  1. На СВОЁМ компьютере выполните и не закрывайте:"
+echo -e "${GREEN}║${NC}     ssh -L 5000:127.0.0.1:5000 ${SUDO_USER:-root}@${SERVER_IP}"
+echo -e "${GREEN}║${NC}  2. Откройте в браузере: http://localhost:5000"
+fi
 echo -e "${GREEN}╠══════════════════════════════════════════════════════╣${NC}"
 echo -e "${GREEN}║${NC}  ВОЙТИ В ПАНЕЛЬ (сохраните — пароль показан 1 раз): ${GREEN}║${NC}"
 echo -e "${GREEN}║${NC}    Логин:  ${ADMIN_USER:-admin}"
 echo -e "${GREEN}║${NC}    Пароль: ${ADMIN_PASS:-<см. выше>}"
 echo -e "${GREEN}║${NC}  Сменить пароль позже:                             ${GREEN}║${NC}"
-echo -e "${GREEN}║${NC}    ${PANEL_DIR}/venv/bin/python run.py --create-admin \\"
-echo -e "${GREEN}║${NC}      --username admin --password 'НОВЫЙ_ПАРОЛЬ'"
+echo -e "${GREEN}║${NC}    cd ${PANEL_DIR} && sudo runuser -u ${PANEL_USER} -- \\"
+echo -e "${GREEN}║${NC}      venv/bin/python run.py --create-admin --username admin"
 echo -e "${GREEN}╠══════════════════════════════════════════════════════╣${NC}"
-echo -e "${GREEN}║${NC}  Порт 5000 — это аварийный вход в обход домена.    ${GREEN}║${NC}"
-echo -e "${GREEN}║${NC}  Закрывайте его ТОЛЬКО когда домен уже работает:   ${GREEN}║${NC}"
-echo -e "${GREEN}║${NC}    ufw delete allow 5000/tcp                       ${GREEN}║${NC}"
+echo -e "${GREEN}║${NC}  Вход через SSH-туннель работает всегда, в том числе"
+echo -e "${GREEN}║${NC}  когда домен или сертификат сломались."
 echo -e "${GREEN}╠══════════════════════════════════════════════════════╣${NC}"
 echo -e "${GREEN}║${NC}  Следующие шаги:                                   ${GREEN}║${NC}"
-echo -e "${GREEN}║${NC}  1. Зайдите в панель, укажите домен в Настройках   ${GREEN}║${NC}"
+echo -e "${GREEN}║${NC}  1. Зайдите в панель (домен можно добавить позже)  ${GREEN}║${NC}"
 echo -e "${GREEN}║${NC}  2. Создайте первый Inbound                        ${GREEN}║${NC}"
 echo -e "${GREEN}║${NC}  3. Добавьте клиентов и скопируйте ссылки          ${GREEN}║${NC}"
 echo -e "${GREEN}╠══════════════════════════════════════════════════════╣${NC}"

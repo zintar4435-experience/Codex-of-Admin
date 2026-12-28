@@ -1,0 +1,45 @@
+#!/usr/sbin/nft -f
+# Защита внутренних служб сервера (таблица coc_guard).
+#
+# ЗАЧЕМ. Клиент VPN выходит в сеть ОТ ИМЕНИ этого сервера. Без запрета он мог
+# попросить соединить его с 127.0.0.1 и попасть на службы без пароля: Caddy
+# admin (2019), API Xray (10085), саму панель (5000). Через Caddy admin
+# перенастраивается весь HTTPS, то есть перехватывается вход в панель.
+#
+# Таблица отдельная: ufw, docker и учёт трафика SSH (coc_ssh) не затрагивает.
+# Ставится install.sh/update.sh, загружается службой coc-guard.service.
+
+table inet coc_guard
+delete table inet coc_guard
+
+table inet coc_guard {
+    chain output {
+        type filter hook output priority -10; policy accept;
+
+        # Проверяем только новые исходящие соединения.
+        ct state established,related accept
+
+        meta skgid cocssh jump tunnel_user
+
+        # Служебные порты: доступ по белому списку, кто бы ни спрашивал.
+        oifname "lo" tcp dport 2019 meta skuid != { root, proxypanel, caddy } reject with tcp reset
+        oifname "lo" tcp dport 10085 meta skuid != { root, proxypanel } reject with tcp reset
+        # 5000: обычным учёткам можно — так работает вход через ssh -L.
+        oifname "lo" tcp dport 5000 meta skuid xray reject with tcp reset
+    }
+
+    # Туннельные SSH-учётки клиентов: наружу можно, внутрь сервера нельзя.
+    chain tunnel_user {
+        # Имена сайтов разрешает сам sshd, резолвер часто на 127.0.0.53.
+        meta l4proto { tcp, udp } th dport 53 accept
+
+        ip daddr 127.0.0.0/8 reject
+        ip6 daddr ::1 reject
+        # Свой публичный сайт (панель, подписки) через туннель открывать можно.
+        fib daddr type local tcp dport { 80, 443 } accept
+        fib daddr type local reject
+
+        ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } reject
+        ip6 daddr { fc00::/7, fe80::/10 } reject
+    }
+}

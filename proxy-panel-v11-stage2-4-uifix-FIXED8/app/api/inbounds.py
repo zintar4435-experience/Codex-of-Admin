@@ -440,6 +440,8 @@ def _validate_behind_caddy(
             f"Домен не может совпадать с панельным ({panel_domain}): "
             f"туннельный путь и панель окажутся на одном хосте."
         )
+    if domain.strip().lower() == (Setting.get("sub_domain", "") or "").strip():
+        return "Это имя занято сервером подписки. Укажите другой домен."
     path = (tcfg.get("path") or "").strip()
     if not path.startswith("/") or len(path.strip("/")) < 8:
         return (
@@ -484,6 +486,8 @@ def _validate_naive_inbound_domain(domain: str | None) -> str | None:
             f"панель уйдёт в редирект-петлю (исторический баг combined-"
             f"route, fixed in stage1-12 by enforcement)."
         )
+    if domain.strip().lower() == (Setting.get("sub_domain", "") or "").strip():
+        return "Это имя занято сервером подписки. Укажите другой домен."
     return None
 
 

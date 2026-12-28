@@ -5,7 +5,8 @@ import os
 import hmac
 import secrets
 from datetime import timedelta
-from flask import Flask, request, jsonify, session
+from flask import Flask, has_request_context, request, jsonify, session
+from flask.sessions import SecureCookieSessionInterface
 from flask_login import LoginManager
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -29,6 +30,19 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
         # synchronous=NORMAL — безопасный и быстрый режим для WAL.
         cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.close()
+
+
+class _SchemeAwareSessions(SecureCookieSessionInterface):
+    """Флаг Secure у cookie — по тому, как открыта панель сейчас.
+
+    Через домен (HTTPS) cookie всегда Secure. Но панель открывают и через
+    SSH-туннель, http://localhost:5000 — там с постоянным Secure часть
+    браузеров cookie не сохраняет, и войти нельзя как раз тогда, когда домен
+    сломался. Схему за Caddy сообщает ProxyFix.
+    """
+
+    def get_cookie_secure(self, app):
+        return has_request_context() and request.is_secure
 
 
 def create_app(config_overrides: dict = None) -> Flask:
@@ -77,6 +91,8 @@ def create_app(config_overrides: dict = None) -> Flask:
         REMEMBER_COOKIE_HTTPONLY=True,
         REMEMBER_COOKIE_SECURE=os.environ.get("HTTPS_ENABLED", "false") == "true",
     )
+
+    app.session_interface = _SchemeAwareSessions()
 
     if config_overrides:
         app.config.update(config_overrides)
@@ -160,7 +176,20 @@ def create_app(config_overrides: dict = None) -> Flask:
                 tok = secrets.token_urlsafe(32)
                 session["_csrf"] = tok
             return tok
-        return {"csrf_token": csrf_token}
+        def public_base_url():
+            """Адрес, который увидит клиент в ссылке подписки. Пусто — его
+            пока нет: панель открыта через туннель, домен не задан."""
+            from app.core.relays import checked_sub_domain
+            from app.models import Setting
+            domain = (checked_sub_domain()
+                      or (Setting.get("panel_domain", "") or "").strip())
+            if domain:
+                return f"https://{domain}"
+            host = request.host.rsplit(":", 1)[0].strip("[]").lower()
+            if host in ("localhost", "127.0.0.1", "::1"):
+                return ""
+            return request.host_url.rstrip("/")
+        return {"csrf_token": csrf_token, "public_base_url": public_base_url}
 
     @app.before_request
     def _csrf_and_session():
@@ -180,6 +209,19 @@ def create_app(config_overrides: dict = None) -> Flask:
             token = session.get("_csrf", "")
             if not (token and sent and hmac.compare_digest(sent, token)):
                 return jsonify({"error": "CSRF-токен отсутствует или неверен"}), 403
+
+    @app.after_request
+    def _security_headers(resp):
+        # Панель нельзя встроить в чужую страницу и заставить нажать кнопку.
+        # script-src не задаём: шаблоны используют встроенные скрипты.
+        h = resp.headers
+        h.setdefault("X-Frame-Options", "DENY")
+        h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("Referrer-Policy", "same-origin")
+        h.setdefault("Content-Security-Policy",
+                     "frame-ancestors 'none'; base-uri 'self'; "
+                     "form-action 'self'; object-src 'none'")
+        return resp
 
     # --- Blueprints ---
     from app.api.auth import bp as auth_bp
@@ -246,14 +288,16 @@ def create_app(config_overrides: dict = None) -> Flask:
         app.logger.error("DB OperationalError: %s", e)
         if request.path.startswith("/api/"):
             return jsonify({"error": "Ошибка базы данных. Проверьте права на /instance/panel.db"}), 500
-        return str(e), 500
+        # Текст исключения (SQL, пути) — только в журнал, не в ответ.
+        return "Ошибка базы данных. Подробности в журнале сервера.", 500
 
     @app.errorhandler(SQLAlchemyError)
     def handle_sqlalchemy_error(e):
         app.logger.error("SQLAlchemyError: %s", e)
         if request.path.startswith("/api/"):
             return jsonify({"error": f"Ошибка БД: {type(e).__name__}"}), 500
-        return str(e), 500
+        # Текст исключения (SQL, пути) — только в журнал, не в ответ.
+        return "Ошибка базы данных. Подробности в журнале сервера.", 500
 
     @app.errorhandler(500)
     def handle_500(e):
@@ -492,6 +536,12 @@ def _ensure_schema():
                 ("counter_up", "BIGINT DEFAULT 0"),
                 ("counter_down", "BIGINT DEFAULT 0"),
                 ("counter_epoch", "VARCHAR(32)"),
+                # Проверка канала (2026-12-26)
+                ("quality_at", "DATETIME"),
+                ("quality_loss", "INTEGER"),
+                ("quality_rtt", "INTEGER"),
+                ("quality_bytes", "INTEGER"),
+                ("role", "VARCHAR(8)"),
             ):
                 if col not in existing:
                     conn.execute(text(f"ALTER TABLE relays ADD COLUMN {col} {ddl}"))

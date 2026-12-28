@@ -105,6 +105,13 @@
       font-family: var(--mono); font-size: 12px;
       cursor: pointer;
     }
+    .btn-skip {
+      width: 100%; padding: 11px; margin: 10px 0 8px;
+      background: transparent; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      font-family: var(--mono); font-size: 13px; cursor: pointer;
+    }
+    .btn-skip:hover { border-color: var(--accent); }
     .btn-primary:disabled { opacity: .5; cursor: not-allowed; }
   </style>
 </head>
@@ -116,10 +123,9 @@
 
     <div class="setup-card">
       <div class="info-box">
-        Панель обнаружила, что <b>домен не настроен</b>.
-        Укажите домен и email для автоматического получения
-        TLS-сертификата Let's Encrypt. После сохранения Caddy
-        будет настроен автоматически.
+        <b>Домен можно добавить сейчас или позже.</b>
+        С доменом панель откроется по HTTPS, а клиенты получат
+        ссылку подписки. Сертификат Let's Encrypt выпустится сам.
       </div>
 
       {# Серверный рендер ошибки/предупреждения (для no-JS fallback через POST /setup).
@@ -162,9 +168,42 @@
         <button id="btn-submit" class="btn-primary" onclick="submitSetup(false)">
           Сохранить и применить конфиг Caddy →
         </button>
+
+        <button id="btn-skip" class="btn-skip" onclick="skipDomain()">
+          Продолжить без домена
+        </button>
+        <div class="form-hint">
+          Без домена работают VLESS + Reality и SSH. Для NaiveProxy, ссылок
+          подписки и промежуточных серверов домен понадобится.
+          {% if request.host.split(':')[0] not in ('localhost', '127.0.0.1') and not request.is_secure %}
+          <br><b style="color:#ffc800">Сейчас панель открыта без шифрования.</b>
+          Для постоянной работы заходите через SSH-туннель:
+          <br><code>ssh -L 5000:127.0.0.1:5000 root@{{ request.host.split(':')[0] }}</code>
+          <br>и открывайте http://localhost:5000
+          {% endif %}
+        </div>
       </div>
 
       <script>
+        async function skipDomain() {
+          const btn = document.getElementById('btn-skip');
+          const errBox = document.getElementById('error-box');
+          btn.disabled = true;
+          try {
+            const resp = await fetch('/api/system/skip-domain', {
+              method: 'POST',
+              headers: {'X-CSRF-Token': {{ csrf_token()|tojson }}},
+            });
+            const data = await resp.json();
+            if (!data.ok) throw new Error(data.error || 'не удалось сохранить');
+            window.location.href = data.redirect;
+          } catch (e) {
+            errBox.textContent = 'Ошибка: ' + e.message;
+            errBox.style.display = 'block';
+            btn.disabled = false;
+          }
+        }
+
         async function submitSetup(force) {
           const domain  = document.getElementById('inp-domain').value.trim();
           const email   = document.getElementById('inp-email').value.trim();
