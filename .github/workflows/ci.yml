@@ -436,7 +436,9 @@ jobs:
               db.session.commit()
               cfg = X.generate_xray_config()
               assert "balancers" not in cfg["routing"] and "observatory" not in cfg, cfg["routing"]
-              assert all(r.get("inboundTag") != ["entry"] for r in cfg["routing"]["rules"])
+              # Запрет внутренних адресов (block) есть у подключения всегда — он не выход.
+              assert all(r.get("inboundTag") != ["entry"] or r["outboundTag"] == "block"
+                         for r in cfg["routing"]["rules"])
               assert region_of(generate_link(cl, ib)) == "ru"
               # 5. Без выхода — ровно как до каскада.
               ib.exit_tag = None; db.session.commit()
