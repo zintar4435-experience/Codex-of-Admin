@@ -48,6 +48,7 @@ def overview():
     return jsonify({
         "relays": [_view(r) for r in Relay.query.order_by(Relay.id).all()],
         "target": relays_core.target_ip(),
+        "base": relays_core.public_base_url(),
         "ports": relays_core.forward_ports(),
         "panel_https": bool((Setting.get("panel_domain", "") or "").strip()),
         "agent_version": relays_core.AGENT_VERSION,

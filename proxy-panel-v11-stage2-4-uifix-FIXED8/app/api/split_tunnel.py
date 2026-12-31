@@ -21,6 +21,15 @@ def list_lists():
     return jsonify([lst.to_dict() for lst in SplitTunnelList.query.all()])
 
 
+@bp.get("/<int:lst_id>")
+@login_required
+def get_list(lst_id):
+    """Один список вместе с содержимым — для формы правки. В общем ответе
+    содержимого нет: списки бывают на десятки тысяч строк."""
+    lst = SplitTunnelList.query.get_or_404(lst_id)
+    return jsonify({**lst.to_dict(), "content": lst.content or ""})
+
+
 @bp.post("/")
 @login_required
 def create_list():

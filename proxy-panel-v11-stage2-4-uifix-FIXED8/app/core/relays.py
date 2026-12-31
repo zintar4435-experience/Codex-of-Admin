@@ -123,11 +123,30 @@ def target_ip() -> str:
         return ip
     from app.api import system as sysapi
     cache = sysapi._server_ip_cache
-    if not is_valid_host(cache["ip"]) or time.time() - cache["ts"] > 600:
+    old = not is_valid_host(cache["ip"]) or time.time() - cache["ts"] > 600
+    # Неудачу помним минуту: список людей спрашивает адрес для каждого, а
+    # одна попытка ждёт до 3 секунд.
+    if old and time.time() - cache["miss"] > 60:
         detected = (sysapi._get_server_ip() or "").strip()
         if is_valid_host(detected):
             cache["ip"], cache["ts"] = detected, time.time()
+        else:
+            cache["miss"] = time.time()
     return cache["ip"] if is_valid_host(cache["ip"]) else ""
+
+
+def public_base_url() -> str:
+    """Адрес, который увидит клиент в ссылке подписки. Пусто — его пока нет:
+    панель открыта через туннель, домен не задан."""
+    from flask import request
+    domain = (checked_sub_domain()
+              or (Setting.get("panel_domain", "") or "").strip())
+    if domain:
+        return f"https://{domain}"
+    host = request.host.rsplit(":", 1)[0].strip("[]").lower()
+    if host in ("localhost", "127.0.0.1", "::1"):
+        return ""
+    return request.host_url.rstrip("/")
 
 
 def sub_domain() -> str:

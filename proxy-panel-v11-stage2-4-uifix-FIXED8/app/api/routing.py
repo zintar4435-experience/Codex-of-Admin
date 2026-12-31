@@ -116,9 +116,9 @@ def _validate_rule_data(data: dict) -> str | None:
         # понятное сообщение на входе.
         if not ExternalOutbound.query.filter_by(tag=tag).first():
             return (
-                f"Outbound с тегом '{tag}' не существует. "
-                f"Создайте его в разделе 'Внешние outbound', или измените "
-                f"dst_outbound_tag."
+                f"Выхода с тегом '{tag}' нет. "
+                f"Выберите другой или добавьте его: «Выход» → "
+                f"«Другие серверы»."
             )
     return None
 

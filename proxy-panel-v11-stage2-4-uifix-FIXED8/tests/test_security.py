@@ -125,11 +125,11 @@ def test_subscription_base_url(admin):
     Setting.set("setup_skipped", "1")
     db.session.commit()
     page = admin.get("/inbounds", base_url="http://localhost:5000").get_data(as_text=True)
-    assert 'PUBLIC_BASE_URL = "";' in page
+    assert 'base: "",' in page
     Setting.set("panel_domain", "panel.example.com")
     db.session.commit()
     page = admin.get("/inbounds", base_url="http://localhost:5000").get_data(as_text=True)
-    assert 'PUBLIC_BASE_URL = "https://panel.example.com";' in page
+    assert 'base: "https://panel.example.com",' in page
 
 
 # --- исходящие запросы панели -------------------------------------------------

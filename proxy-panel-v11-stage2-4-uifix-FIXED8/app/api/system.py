@@ -375,7 +375,8 @@ def health():
 
 
 # Кеш определённого IP (ipify дёргать на каждый запрос незачем).
-_server_ip_cache = {"ip": "", "ts": 0.0}
+# miss — когда определить не вышло (см. core/relays.py, target_ip).
+_server_ip_cache = {"ip": "", "ts": 0.0, "miss": 0.0}
 
 @bp.get("/server-ip")
 @limiter.limit("30 per minute")
@@ -811,6 +812,19 @@ def restart_xray():
 @login_required
 def restart_caddy():
     ok, msg = apply_caddy_config()
+    if not ok and not _service_status("caddy")["active"]:
+        # Служба остановлена: настройки принять некому. Запускаем её (право
+        # выдаёт install.sh) и отдаём настройки ещё раз.
+        try:
+            subprocess.run(["sudo", "/usr/bin/systemctl", "restart", "caddy"],
+                           capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError) as e:
+            msg = str(e)
+        for _ in range(5):
+            time.sleep(1)
+            ok, msg = apply_caddy_config()
+            if ok:
+                break
     log_action("service.restart", target_type="service", target_name="caddy",
                details={"ok": ok, "message": msg})
     return jsonify({"ok": ok, "message": msg})

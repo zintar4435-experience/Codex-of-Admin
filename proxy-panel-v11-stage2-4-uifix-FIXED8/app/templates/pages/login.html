@@ -3,177 +3,64 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#23282a">
   <title>Вход — Codex of Admin</title>
-  <link href="/static/fonts.css" rel="stylesheet">
-  <style>
-    :root {
-      --bg: #0a0c10; --surface: #111318; --border: #1e2330;
-      --accent: #00e5a0; --text: #c8d0e0; --text-dim: #5a6580;
-      --danger: #ff3b5c; --mono: 'JetBrains Mono',monospace;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background: var(--bg); color: var(--text);
-      font-family: var(--mono); font-size: 13px;
-      min-height: 100vh; display: flex;
-      align-items: center; justify-content: center;
-    }
-
-    /* Grid noise background */
-    body::before {
-      content: ''; position: fixed; inset: 0;
-      background-image:
-        linear-gradient(rgba(16, 185, 129,.03) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(16, 185, 129,.03) 1px, transparent 1px);
-      background-size: 40px 40px;
-      pointer-events: none;
-    }
-
-    .login-box {
-      width: 360px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 40px 36px;
-      position: relative;
-    }
-
-    .login-box::before {
-      content: '';
-      position: absolute;
-      top: -1px; left: 20%; right: 20%;
-      height: 1px;
-      background: linear-gradient(90deg, transparent, var(--accent), transparent);
-    }
-
-    .logo {
-      font-family: 'Unbounded', sans-serif;
-      font-size: 20px;
-      font-weight: 800;
-      color: var(--accent);
-      letter-spacing: -1px;
-      margin-bottom: 4px;
-    }
-    .logo-sub {
-      font-size: 10px;
-      color: var(--text-dim);
-      letter-spacing: 1.5px;
-      text-transform: uppercase;
-      margin-bottom: 32px;
-    }
-
-    .form-group { margin-bottom: 16px; }
-    .form-label {
-      display: block;
-      font-size: 10px;
-      color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 1px;
-      margin-bottom: 6px;
-    }
-    .form-control {
-      width: 100%;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      color: var(--text);
-      font-family: var(--mono);
-      font-size: 13px;
-      padding: 9px 12px;
-      outline: none;
-      transition: border-color .15s;
-    }
-    .form-control:focus { border-color: var(--accent); }
-
-    .btn-login {
-      width: 100%;
-      background: var(--accent);
-      color: #000;
-      border: none;
-      border-radius: 6px;
-      padding: 10px;
-      font-family: var(--mono);
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background .15s;
-      margin-top: 8px;
-    }
-    .btn-login:hover { background: #00c98a; }
-
-    .alert {
-      background: rgba(239, 68, 68,.1);
-      border: 1px solid rgba(239, 68, 68,.3);
-      color: var(--danger);
-      border-radius: 6px;
-      padding: 8px 12px;
-      font-size: 12px;
-      margin-bottom: 16px;
-    }
-  </style>
+  <link rel="icon" href="/static/logo.svg?v={{ asset_v }}" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/panel/panel.css?v={{ asset_v }}">
 </head>
-<body>
-  <div class="login-box">
-    <img src="/static/logo.svg" alt="" width="52" height="52" style="display:block;margin:0 auto 16px;border-radius:12px">
-    <div class="logo" style="text-align:center">Codex of Admin</div>
-    <div class="logo-sub" style="text-align:center">управление прокси-сервером</div>
-
-    {% with msgs = get_flashed_messages(with_categories=true) %}
-      {% for cat, msg in msgs %}
-        <div class="alert">{{ msg }}</div>
-      {% endfor %}
-    {% endwith %}
-
-    <div id="login-err" class="alert" style="display:none"></div>
-
-    <form method="post" action="/auth/login" id="login-form">
-      <div class="form-group">
-        <label class="form-label">Логин</label>
-        <input type="text" class="form-control" name="username" id="lf-username" autofocus autocomplete="username">
-      </div>
-      <div class="form-group">
-        <label class="form-label">Пароль</label>
-        <input type="password" class="form-control" name="password" id="lf-password" autocomplete="current-password">
-      </div>
-      <div class="form-group" id="lf-code-group" style="display:none">
-        <label class="form-label">Код 2FA</label>
-        <input type="text" class="form-control" name="code" id="lf-code" inputmode="numeric" autocomplete="one-time-code" placeholder="000000 или резервный код">
-      </div>
-      <button type="submit" class="btn-login">Войти →</button>
+<body class="gate">
+  <main class="hexbox" id="box">
+    <form method="post" action="/auth/login" id="login">
+      <h1>Codex of Admin</h1>
+      <input type="text" name="username" id="u" placeholder="Логин" aria-label="Логин" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+      <input type="password" name="password" id="p" placeholder="Пароль" aria-label="Пароль" autocomplete="current-password" required>
+      <input type="text" name="code" id="c" placeholder="Код из приложения" aria-label="Код из приложения или запасной код" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" hidden>
+      <button type="submit" class="big" id="go">Войти</button>
+      <p class="err" id="err" role="alert">
+        {%- for cat, msg in get_flashed_messages(with_categories=true) %}{{ msg }} {% endfor -%}
+      </p>
     </form>
-  </div>
+  </main>
 
+  <script src="/static/panel/core.js?v={{ asset_v }}"></script>
   <script>
-    const form = document.getElementById('login-form');
-    const errBox = document.getElementById('login-err');
-    function showErr(msg) { errBox.textContent = msg; errBox.style.display = 'block'; }
-    form.addEventListener('submit', async (e) => {
+    'use strict';
+    const $ = id => document.getElementById(id), box = $('box'), go = $('go');
+    box.insertAdjacentHTML('afterbegin', P.hex());
+    /* Шестигранник отвечает так же, как на главном экране: ждёт, впустил, не впустил. */
+    const mood = m => { box.className = 'hexbox ' + m; go.classList.toggle('run', m === 'go'); };
+    const tell = t => { $('err').textContent = t; };
+
+    $('login').addEventListener('submit', async e => {
       e.preventDefault();
-      errBox.style.display = 'none';
-      const body = {
-        username: document.getElementById('lf-username').value.trim(),
-        password: document.getElementById('lf-password').value,
-        code: document.getElementById('lf-code').value.trim(),
-      };
+      if (go.classList.contains('run')) return;
+      const code = $('c').value.trim();
+      tell('');
+      mood('go');
+      let r, d;
       try {
-        const r = await fetch('/auth/login', {
+        r = await fetch('/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ username: $('u').value.trim(), password: $('p').value, code }),
         });
-        const data = await r.json().catch(() => ({}));
-        if (r.ok && data.ok) { window.location = '/dashboard'; return; }
-        if (data.twofa_required) {
-          document.getElementById('lf-code-group').style.display = 'block';
-          document.getElementById('lf-code').focus();
-          showErr(body.code ? 'Неверный код. Попробуйте ещё раз.' : 'Введите код двухфакторной аутентификации.');
-          return;
-        }
-        showErr(data.error || 'Ошибка входа');
-      } catch (err) {
-        // Если что-то с сетью/JS — отправляем обычной формой (fallback).
-        form.submit();
+        d = await r.json().catch(() => ({}));
+      } catch (_) {
+        mood('lost');
+        tell('Панель не отвечает. Проверьте интернет.');
+        return;
       }
+      if (r.ok && d.ok) { mood('on'); location.href = '/dashboard'; return; }
+      if (d.twofa_required) {
+        $('c').hidden = false;
+        $('c').focus();
+        mood(code ? 'lost' : '');
+        tell(code ? 'Код не подошёл. Попробуйте следующий.' : 'Пароль верный. Теперь код из приложения.');
+        return;
+      }
+      mood('lost');
+      tell(r.status === 401 ? 'Неверный логин или пароль'
+        : d.error || (r.status === 429 ? 'Слишком часто. Подождите минуту.' : 'Сервер ответил ошибкой ' + r.status));
     });
   </script>
 </body>

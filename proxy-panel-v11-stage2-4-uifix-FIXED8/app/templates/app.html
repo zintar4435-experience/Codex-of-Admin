@@ -1,0 +1,45 @@
+{# Каркас панели: одна страница на все разделы. Какой открыть, решает адрес
+   (см. views.py), всё остальное рисуют скрипты из static/panel. #}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#5b657f">
+  <title>Codex of Admin</title>
+  <link rel="icon" href="/static/logo.svg?v={{ asset_v }}" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/panel/panel.css?v={{ asset_v }}">
+</head>
+<body>
+  <div class="st" id="st">
+    <div class="fl"></div>
+    <span class="brand">Codex of Admin</span>
+    <button type="button" class="out" data-a="out">Выйти</button>
+    <button type="button" class="tap"><b></b></button>
+    <div class="msg">
+      <p aria-live="polite"></p>
+      <small></small>
+      <button type="button" class="ip" data-a="copyip" title="Скопировать" hidden></button>
+    </div>
+    <main class="pan"></main>
+  </div>
+  <div id="says"></div>
+  <form id="bye" method="post" action="/auth/logout" hidden>
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  </form>
+  <noscript><p class="card">Панели нужен JavaScript. Включите его в браузере и обновите страницу.</p></noscript>
+
+  <script>
+    window.PANEL = {
+      csrf: {{ csrf_token()|tojson }},
+      base: {{ public_base_url()|tojson }},
+      start: {{ start|tojson }}
+    };
+  </script>
+  <script src="/static/qrcode.min.js"></script>
+  {% for f in ["core", "ppl", "conn", "trf", "stl", "rel", "ext", "rul", "srv"] -%}
+  <script src="/static/panel/{{ f }}.js?v={{ asset_v }}"></script>
+  {% endfor -%}
+  <script>P.start();</script>
+</body>
+</html>

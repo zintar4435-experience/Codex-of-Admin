@@ -314,7 +314,7 @@
   <div class="kicker"><span class="num">04</span><h2>Security — right away, not later</h2></div>
   <p>Three things worth doing the same day, not “some day”.</p>
   <ol class="steps">
-    <li><b>Turn on two-factor authentication</b> in the panel settings. This is the main protection: passwords get guessed, the second factor doesn’t.</li>
+    <li><b>Turn on two-factor authentication</b>: <b>«Сервер»</b> (Server) → <b>«Вход»</b> (Sign-in). This is the main protection: passwords get guessed, the second factor doesn’t.</li>
     <li><b>Close port 5000</b> if you opened it to the outside (<span class="path">PP_OPEN_IP=1</span>) or installed an older version. Login through the SSH tunnel keeps working:
       <pre class="cmd"><span class="who">on the server</span><code>sudo ufw delete allow 5000/tcp</code></pre>
     </li>
@@ -350,7 +350,7 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
     <tr><td><b>SSH</b></td><td>no</td><td>low</td><td>medium</td><td>when nothing else works</td></tr>
   </table>
   <div class="note"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg></span>
-  <p><b>If you don’t want to choose</b>, take the <b>“VLESS + Reality”</b> template as is (option A): it disguises itself as a large well-known site and leaves port 443 alone — the panel, NaiveProxy and your site work alongside. Option <b>C</b> (everything on one 443 under your domain) is less visible to scanners, but with some Russian providers such connections “freeze”: text gets through, pictures and pages don’t.</p></div>
+  <p><b>If you don’t want to choose</b>, take <b>«Под известный сайт»</b> (As a well-known site, i.e. VLESS + Reality) as is (option A): it disguises itself as a large well-known site and leaves port 443 alone — the panel, NaiveProxy and your site work alongside. Option <b>C</b> (everything on one 443 under your domain) is less visible to scanners, but with some Russian providers such connections “freeze”: text gets through, pictures and pages don’t.</p></div>
   <div class="note warn"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>
   <p>The panel also shows Trojan and Shadowsocks. <b>Our app doesn’t understand them</b> — it supports VLESS, NaiveProxy and SSH. Create them only if your people use third-party clients.</p></div>
 </section>
@@ -359,48 +359,48 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
   <div class="kicker"><span class="num">06·A</span><h2>Option A — VLESS + Reality</h2></div>
   <p>The fastest and simplest: no domain for the tunnel, no certificate, everything comes up in one action.</p>
   <p>How it works: the server imitates someone else’s TLS handshake — for example, presents itself as <span class="path">www.samsung.com</span>. Anyone who doesn’t know the key really does land on the real site you disguise as.</p>
-  <p>In the panel: <b>«Инбаунды»</b> (Inbounds) → create → template <b>«VLESS + Reality»</b>. The template fills in everything: in the <b>«Маскировка»</b> (Disguise) block <b>«Под известный сайт»</b> (As a well-known site) and the site <span class="path">www.samsung.com</span> are already selected — no need to change them.</p>
+  <p>In the panel: <b>«Подключения»</b> (Connections) → <b>«Новое подключение»</b> (New connection) → <b>«Под известный сайт»</b> (As a well-known site). The fields are already filled in, including the site <span class="path">www.samsung.com</span> — nothing to change, click <b>«Создать»</b> (Create). The rest of the fields from the table are under <b>«Все поля»</b> (All fields).</p>
   <table>
     <tr><th>Field</th><th>Value</th><th>Why</th></tr>
     <tr><td>Engine</td><td><b>Xray</b></td><td>Reality exists only here</td></tr>
     <tr><td>Protocol</td><td><b>VLESS</b></td><td>Reality doesn’t work with the others at all</td></tr>
     <tr><td>Transport</td><td><b>TCP</b></td><td>required, the panel checks it</td></tr>
     <tr><td>Port</td><td><b>filled in automatically</b> (2083, 2087…)</td><td>443 stays with the panel and your site. If the hint under the “Port” field says it’s closed, run the command shown there once on the server</td></tr>
-    <tr><td>Disguise</td><td><b>«Под известный сайт»</b> (As a well-known site)</td><td>with some Russian providers, connections to little-known domains “freeze”; with a large site they don’t</td></tr>
+    <tr><td>Disguise</td><td><b>«На известный сайт»</b> (A well-known site)</td><td>with some Russian providers, connections to little-known domains “freeze”; with a large site they don’t</td></tr>
     <tr><td>Reality keys</td><td>filled in automatically</td><td>the panel generates them, nothing to type</td></tr>
-    <tr><td>Flow</td><td><b>xtls-rprx-vision</b></td><td>this is what gives the speed, see below</td></tr>
+    <tr><td>Flow</td><td><b>xtls-rprx-vision</b></td><td>this is what gives the speed, see below. It is set per person, not here: «Добавить человека» (Add person) → «Ещё поля» (More fields)</td></tr>
   </table>
   <div class="note warn"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>
   <p><b>Don’t pick gRPC or WebSocket “for reliability”.</b> Reality requires TCP specifically — on another transport the panel refuses. And even where such a combination can be built, it is slow: a second layer with its own flow control appears on top of the encryption, and on a long route that means slow connects and low speed. We investigated exactly such a case on a friend’s server — the complaints were exactly about this.</p></div>
   <div class="note"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg></span>
   <p><b>Reality’s weak spot is the mismatch.</b> The connection goes to your IP but presents someone else’s name. Some filtering systems compare the two. Option C below removes the mismatch completely.</p></div>
   <div class="note"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg></span>
-  <p><b>Another site to disguise as</b> — click <b>«Подобрать»</b> (Pick) next to the “Site” field: the panel checks large sites and subnet neighbours from your server and lists suitable ones; one click and the site is filled in. Large sites are at the top — take those. You can also type your own and click <b>«Проверить»</b> (Check). The <b>«Заметность»</b> (Visibility) page has a <b>«Проверить заметность»</b> (Check visibility) button: it shows what a scanner coming to your server from outside sees.</p></div>
+  <p><b>Another site to disguise as</b> — click <b>«Подобрать другой»</b> (Pick another) under the site field: the panel checks large sites and subnet neighbours from your server and lists suitable ones; one click and the site is filled in. Large sites are at the top — take those. You can also type your own and click <b>«Проверить сайт»</b> (Check site). The <b>«Заметность»</b> (Visibility) section has a <b>«Проверить сейчас»</b> (Check now) button: it shows what a scanner coming to your server from outside sees.</p></div>
 </section>
 
 <section id="p6b">
   <div class="kicker"><span class="num">06·B</span><h2>Option B — behind a real website</h2></div>
   <p>There is no disguise as someone else’s site here: you have your own domain with your own site on it, and the VPN lives inside it on a secret path. From outside it is an ordinary HTTPS website — because it is an ordinary HTTPS website.</p>
   <p><b>DNS for this scheme:</b> the domain itself (the <span class="path">@</span> record from step 01) must point to the server. If you made the two records the recommended way, it’s already done.</p>
-  <p>In the panel: <b>«Инбаунды»</b> (Inbounds) → create.</p>
+  <p>In the panel: <b>«Подключения»</b> (Connections) → <b>«Новое подключение»</b> (New connection) → <b>«За вашим сайтом»</b> (Behind your site). Enter the domain, the rest is filled in; the fields from the table are under <b>«Все поля»</b> (All fields).</p>
   <table>
     <tr><th>Field</th><th>Value</th><th>Why</th></tr>
-    <tr><td>Engine</td><td><b>Xray</b></td><td>only it has the mode checkbox</td></tr>
+    <tr><td>Engine</td><td><b>Xray</b></td><td>only it has this mode</td></tr>
     <tr><td>Protocol</td><td><b>VLESS</b></td><td>the only one the client supports</td></tr>
     <tr><td>Transport</td><td><b>ws</b> or <b>httpupgrade</b></td><td>Caddy proxies only an HTTP upgrade by path</td></tr>
     <tr><td>Domain</td><td><span class="path">www.example.com</span></td><td>not the panel’s — the panel checks this</td></tr>
-    <tr><td>Path</td><td><span class="path">/a7f3c1b9e2</span></td><td>8+ characters, not obvious</td></tr>
+    <tr><td>Path</td><td><span class="path">/a7f3c1b9e2</span></td><td>the panel makes one up; your own must be 8+ characters, not obvious</td></tr>
     <tr><td>Behind a real website</td><td><b>on</b></td><td>this is the mode itself</td></tr>
   </table>
   <div class="note danger"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>
-  <p><b>The path is a key, not decoration.</b> <span class="path">/ws</span>, <span class="path">/vpn</span>, <span class="path">/api</span> are found by brute force in minutes, and then the disguise stops working: from outside it’s visible that there is something behind the site. The panel rejects anything shorter than 8 characters. Take a random mix of letters and digits — and <b>write it down</b>; recovering it from the panel later is harder than it seems.</p></div>
+  <p><b>The path is a key, not decoration.</b> <span class="path">/ws</span>, <span class="path">/vpn</span>, <span class="path">/api</span> are found by brute force in minutes, and then the disguise stops working: from outside it’s visible that there is something behind the site. The panel rejects anything shorter than 8 characters. The easiest is to keep the one it made up.</p></div>
   <div class="note"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg></span>
-  <p><b>Reality can’t be turned on in this inbound</b>, and the panel won’t let you. These are two different ways of handling encryption, and there is only one layer: here Caddy takes it on with your domain’s certificate, while Reality means there is no certificate at all and Xray imitates the handshake. The restriction applies <b>to a single inbound only</b> — on a server both schemes get along fine, see option C.</p></div>
+  <p><b>Reality can’t be turned on in this connection</b>: turn one on and the panel turns the other off. These are two different ways of handling encryption, and there is only one layer: here Caddy takes it on with your domain’s certificate, while Reality means there is no certificate at all and Xray imitates the handshake. The restriction applies <b>to a single connection only</b> — on a server both schemes get along fine, see option C.</p></div>
 </section>
 
 <section id="p6c">
   <div class="kicker"><span class="num">06·C</span><h2>Option C — both schemes on one server</h2></div>
-  <p>Recommended. The panel supports this specifically, and it is set up like this: <b>just create both inbounds</b> — from option A and from option B. Nothing else is needed.</p>
+  <p>Recommended. The panel supports this specifically, and it is set up like this: <b>create both connections</b> — from option A and from option B. One difference: in option A choose <b>«На ваш сайт»</b> (Your site) as the disguise. Nothing else is needed.</p>
   <p>What happens by itself:</p>
   <ul class="clean">
     <li>Caddy moves to <span class="path">127.0.0.1:8443</span> — inside the server, no longer facing outward.</li>
@@ -408,9 +408,9 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
     <li>Everything that arrives at 443 <b>without the right key</b> is passed by Reality to the local Caddy — and the person sees your site.</li>
   </ul>
   <div class="note"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg></span>
-  <p><b>Why this is better than either alone.</b> Reality loses its weak spot: it no longer pretends to be someone else’s site — the cover is your own site, on your own domain and with your certificate. The mismatch “going to one IP, calling itself another name” is gone. And people for whom Reality doesn’t get through take the link of the inbound behind the site. One server, one port, two routes.</p></div>
+  <p><b>Why this is better than either alone.</b> Reality loses its weak spot: it no longer pretends to be someone else’s site — the cover is your own site, on your own domain and with your certificate. The mismatch “going to one IP, calling itself another name” is gone. And people for whom Reality doesn’t get through take the link of the connection behind the site. One server, one port, two routes.</p></div>
   <div class="note warn"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>
-  <p>After that, <b>port 8443 is taken by Caddy</b> and unavailable to other inbounds — the panel refuses with an explanation. If you need 8443 for something, first move Reality off 443.</p></div>
+  <p>After that, <b>port 8443 is taken by Caddy</b> and unavailable to other connections — the panel refuses with an explanation. If you need 8443 for something, first move Reality off 443.</p></div>
 </section>
 
 <section id="p6d">
@@ -418,16 +418,16 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
   <p>Two backup routes. They are kept not instead of the main ones but <b>alongside</b> — for when the main one stops working for a particular person.</p>
 
   <h2 class="plain" style="font-size:1.08rem;margin-top:22px">NaiveProxy</h2>
-  <p>Looks like ordinary browser traffic to a website, because technically that’s what it is. In the panel: <b>«Инбаунды»</b> (Inbounds) → create → template <b>«NaiveProxy»</b>.</p>
+  <p>Looks like ordinary browser traffic to a website, because technically that’s what it is. In the panel: <b>«Подключения»</b> (Connections) → <b>«Новое подключение»</b> (New connection) → <b>«NaiveProxy»</b>.</p>
   <ul class="clean">
-    <li><b>It needs a separate name</b> — make up any subdomain (say, <span class="path">files.example.com</span>): not the panel’s and not the one of the inbound behind the site. If you made the asterisk record in step 01, the name already points to the server and DNS needs no changes. If you made individual records, add an A record for it.</li>
+    <li><b>It needs a separate name</b> — make up any subdomain (say, <span class="path">files.example.com</span>): not the panel’s and not the one of the connection behind the site. If you made the asterisk record in step 01, the name already points to the server and DNS needs no changes. If you made individual records, add an A record for it.</li>
     <li>Port <b>443</b>, TLS required — the panel gets the certificate by itself.</li>
     <li>A domain is required by design: Caddy sorts incoming connections by name, and without its own name NaiveProxy has nowhere to be routed.</li>
   </ul>
 
   <h2 class="plain" style="font-size:1.08rem;margin-top:22px">SSH</h2>
   <p>The very last line. Slow, but gets through where nothing else does — SSH is rarely blocked, every administrator needs it.</p>
-  <p>In the panel: <b>«Инбаунды»</b> (Inbounds) → create → engine <b>SSH</b>. Enter the port of your sshd (usually <b>22</b>). No domain or certificate needed.</p>
+  <p>In the panel: <b>«Подключения»</b> (Connections) → <b>«Новое подключение»</b> (New connection) → <b>«Запасной SSH»</b> (Backup SSH). Enter the port of your sshd (usually <b>22</b>). No domain or certificate needed.</p>
   <div class="note warn"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>
   <p>An SSH node gives real access to your server, so hand it out selectively and not to the same people as the regular links. The speed is noticeably lower than the other schemes — that’s normal and can’t be fixed with settings.</p></div>
 </section>
@@ -440,7 +440,7 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
   <h3 style="margin:22px 0 8px">How to turn it on</h3>
   <ol class="steps">
     <li>Install the panel on a server in Russia — the same way as in sections 01–06.</li>
-    <li>In the panel: <b>«Сервер»</b> (Server) → <b>«Настройки»</b> (Settings) → <b>«Панель»</b> (Panel) → <b>«Где стоит сервер»</b> (Where the server is) select <b>«В России»</b> (In Russia) and click <b>«Применить»</b> (Apply).</li>
+    <li>In the panel: <b>«Сервер»</b> (Server) → <b>«Настройки»</b> (Settings) → <b>«Где стоит сервер»</b> (Where the server is) select <b>«В России»</b> (In Russia) and click <b>«Применить»</b> (Apply).</li>
     <li>Give clients links as usual (section 07). The mode is already inside the link: the app turns on the right rules by itself, nothing to configure.</li>
   </ol>
 
@@ -467,8 +467,8 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
   <h3 style="margin:22px 0 8px">How to set it up</h3>
   <ol class="steps">
     <li>On the <b>foreign</b> server create an ordinary VLESS + Reality connection (section 06·A) and a client for the Russian server — for example, “entry-moscow”. Copy its key (<span class="path">vless://…</span>).</li>
-    <li>On the <b>Russian</b> server: <b>«Каскад»</b> (Cascade) → <b>«Добавить выход»</b> (Add exit), paste the key. The panel shows what server it is and fills in where it is located. Click <b>«Проверить»</b> (Check) — it should say “работает” (working) and show the exit country.</li>
-    <li>There, in the <b>«Подключения»</b> (Connections) table, choose the exit for the connection you need. The checkbox «Российские сайты — прямо с этого сервера» (Russian sites — directly from this server) turns on by itself: Russian traffic isn’t sent abroad and back.</li>
+    <li>On the <b>Russian</b> server: <b>«Выход»</b> (Exit) → <b>«Другие серверы»</b> (Other servers) → <b>«Добавить сервер»</b> (Add server), paste the key. The panel shows what server it is and fills in where it is located. Click <b>«Проверить»</b> (Check) — it should say “работает” (working) and show the exit country.</li>
+    <li>There, on the <b>«По подключениям»</b> (By connection) tab, click the connection you need and choose the server you added. «Российские сайты напрямую» (Russian sites directly) turns on by itself: Russian traffic isn’t sent abroad and back.</li>
     <li>Give clients this connection’s links as usual. The app learns by itself that traffic exits abroad — clients with links already issued should update their subscription.</li>
   </ol>
 
@@ -479,7 +479,7 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
   </ul>
 
   <div class="note warn"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>
-  <p><b>If an exit is turned off or removed from the group,</b> traffic of its connections goes directly from the Russian server — blocked sites stop opening for people. The «Каскад» (Cascade) page highlights such connections. The panel won’t let you delete an exit that someone uses.</p></div>
+  <p><b>If an exit is turned off or removed from the group,</b> traffic of its connections goes directly from the Russian server — blocked sites stop opening for people. The «Выход» (Exit) section marks such connections. The panel won’t let you delete an exit that someone uses.</p></div>
 </section>
 
 <section id="p6g">
@@ -500,11 +500,11 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
 
   <h3 style="margin:22px 0 8px">How to connect one</h3>
   <ol class="steps">
-    <li>In the <b>main</b> server’s panel open <b>«Промежуточные серверы»</b> (Relay servers) and click <b>«Добавить»</b> (Add). A name is enough, e.g. “Moscow”. You can leave the address empty — the panel finds it out by itself.</li>
-    <li>Click <b>«Скопировать команду установки»</b> (Copy install command) and run it on the <b>relay</b> server:
+    <li>In the <b>main</b> server’s panel open <b>«Промежуточные»</b> (Relays) and click <b>«Добавить сервер»</b> (Add server). A name is enough, e.g. “Moscow”. You can leave the address empty — the panel finds it out by itself.</li>
+    <li>Click <b>«Скопировать команду»</b> (Copy command) and run it on the <b>relay</b> server:
       <pre class="cmd"><span class="who">on the relay server</span><code>curl -fsSL https://panel.example.com/relay-agent/…/install.sh | sudo bash</code></pre>
     </li>
-    <li>In a couple of minutes the panel shows <b>«на связи»</b> (online) and the server’s address.</li>
+    <li>In a couple of minutes the panel shows that the server is online and its address.</li>
     <li>Done. The apps get the address when the subscription updates (automatically every few hours, or with the refresh button in the app). The user does not need to do anything. In older app versions, tick “I have blocks” under the big button.</li>
   </ol>
 
@@ -512,10 +512,10 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
     <li>The ports of enabled connections are forwarded. <b>Port 22 is never forwarded</b> — the relay server’s own ssh lives there. So SSH connections on port 22 go directly.</li>
     <li>Turned off or deleted the server in the panel — forwarding on it is removed by itself within a couple of minutes.</li>
     <li>If the panel is temporarily unreachable, the relay server <b>keeps forwarding</b> with the last settings, including after a reboot.</li>
-    <li><b>Link to the main server.</b> Every 10 minutes the relay measures latency, packet loss and a test data transfer to the main server. A relay with a bad link goes to the end of the queue for the app. If it says to repeat the install command, update the agent.</li>
-    <li><b>Subscription server.</b> On the same page you can add a separate server (in any country) that only serves subscriptions. It needs its own domain with an A record pointing to that server. Order: add the server, run the install command on it, point the domain to it, save the name, press “Check”.</li>
-    <li><b>Traffic counter.</b> The table shows how much each relay server has forwarded: ↑ from users, ↓ back, since which date — and a button to reset it. The relay server’s host usually shows about <b>twice as much</b>: every byte passes through the server twice, in and out.</li>
-    <li><b>To update the agent</b> on a relay server, run the same install command again. If the «Трафик» (Traffic) column says «повторите команду установки» (repeat the install command), the agent is old and doesn’t count traffic (forwarding still works).</li>
+    <li><b>Link to the main server.</b> Every 10 minutes the relay measures latency, packet loss and a test data transfer to the main server. A relay with a bad link goes to the end of the queue for the app. If the panel says the server runs an old version of the program, run the install command again.</li>
+    <li><b>Subscription server.</b> On the <b>«Для подписки»</b> (For subscriptions) tab you can add a separate server (in any country) that only serves subscriptions. It needs its own domain with an A record pointing to that server. Order: add the server, run the install command on it, point the domain to it, save the name, press «Проверить имя» (Check name).</li>
+    <li><b>Traffic counter.</b> Each relay server shows how much it has forwarded from people and to them, and since which date; there is a button to reset it. The relay server’s host usually shows about <b>twice as much</b>: every byte passes through the server twice, in and out.</li>
+    <li><b>To update the agent</b> on a relay server, run the same install command again. An old version doesn’t count traffic or check the link (forwarding still works).</li>
   </ul>
 
   <div class="note warn"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>
@@ -527,7 +527,7 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
 <section id="p7">
   <div class="kicker"><span class="num">07</span><h2>Users and links</h2></div>
   <ol class="steps">
-    <li>In the panel: <b>«Клиенты»</b> (Clients) → add, choose the inbound you created.</li>
+    <li>In the panel: <b>«Люди»</b> (People) → <b>«Добавить человека»</b> (Add person), choose the connection you created.</li>
     <li>Each client has a link and a QR code — that’s what you give the person.</li>
     <li>In the app on a phone or computer the link is added in one action; nothing needs configuring.</li>
   </ol>
@@ -554,7 +554,7 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
   <div class="kicker"><span class="num">09</span><h2>Updating</h2></div>
   <p>The same command as for installation. It detects by itself that the panel is already installed:</p>
   <pre class="cmd"><span class="who">on the server</span><code>curl -fsSL https://raw.githubusercontent.com/zintar4435-experience/Codex-of-Admin/main/bootstrap.sh | sudo bash</code></pre>
-  <p>Only the panel code is updated. Users, inbounds and settings stay in place. It can be run as many times as you like.</p>
+  <p>Only the panel code is updated. People, connections and settings stay in place. It can be run as many times as you like.</p>
 </section>
 
 <section id="faq">
@@ -566,16 +566,16 @@ sudo git clone https://github.com/zintar4435-experience/Codex_site.git /var/www/
   <p>If the IP is right but there’s no page, look at Caddy: <code>journalctl -u caddy -n 100 --no-pager</code>.</p></div></details>
 
   <details><summary><span class="q">02</span>“Port 8443 is taken”<span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></span></summary>
-  <div class="body"><p>That’s by design. If you have a Reality inbound on 443, Caddy moves to <span class="path">127.0.0.1:8443</span> and shares port 443 with it. That port is then reserved — another inbound can’t take it.</p>
+  <div class="body"><p>That’s by design. If you have a Reality connection on 443, Caddy moves to <span class="path">127.0.0.1:8443</span> and shares port 443 with it. That port is then reserved — another connection can’t take it.</p>
   <p>Need 8443 for something else — first move Reality off 443.</p></div></details>
 
   <details><summary><span class="q">03</span>The domain stopped opening for everyone at once<span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></span></summary>
   <div class="body"><p>If the server is alive and the services run, most likely the domain itself was blocked, not the server. It happens with free and dynamic zones: they get blocked whole, together with all the other names inside.</p>
   <p>Easy to check: the same server answers by IP but not by name. The only cure is moving to your own domain. That’s why the beginning says: the domain must be your own.</p></div></details>
 
-  <details><summary><span class="q">04</span>Users disappeared after editing an inbound<span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></span></summary>
-  <div class="body"><p>This has happened to us. <b>After any edit of an existing inbound, check the client list.</b> If you’re going to change something serious — protocol, transport, port — first make a backup in the panel settings.</p>
-  <p>And a general rule: creating a new inbound is safer than reworking a working one. The old one can be turned off once everyone has moved to the new one.</p></div></details>
+  <details><summary><span class="q">04</span>People disappeared after editing a connection<span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></span></summary>
+  <div class="body"><p>This has happened to us. <b>After any edit of an existing connection, check the list of people.</b> If you’re going to change something serious — protocol, transport, port — first save a copy: «Сервер» (Server) → «Настройки» (Settings) → «Сохранить в файл» (Save to file).</p>
+  <p>And a general rule: creating a new connection is safer than reworking a working one. The old one can be turned off once everyone has moved to the new one.</p></div></details>
 
   <details><summary><span class="q">05</span>The connection works, but slowly<span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg></span></summary>
   <div class="body"><p>First rule out the server: try the same link from another internet — mobile, at a friend’s. Slow everywhere — the problem is the server or its channel, and settings won’t fix it.</p>

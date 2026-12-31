@@ -136,13 +136,13 @@ def create_app(config_overrides: dict = None) -> Flask:
         return user
 
     # --- CSRF protection (правка #7) ---
-    # Токен на сессию. Шаблоны вставляют его в <meta name="csrf-token">,
-    # JS-хелпер api() шлёт его в заголовке X-CSRF-Token на мутирующих
+    # Токен на сессию. app.html кладёт его в window.PANEL.csrf,
+    # P.api() (static/panel/core.js) шлёт его в X-CSRF-Token на мутирующих
     # запросах. Проверяем на сервере. SameSite=Lax остаётся как второй
     # эшелон. GET/HEAD не проверяются.
     #
-    # Исключения — эндпоинты, вызываемые со standalone-страниц, не
-    # наследующих base.html (нет csrf-meta): форма входа и страницы
+    # Исключения — эндпоинты, вызываемые с отдельных страниц, а не из
+    # app.html: форма входа и страницы
     # первичного онбординга. Они защищены SameSite=Lax + (где применимо)
     # логином, а JSON-эндпоинты — ещё и требованием Content-Type:
     # application/json (form-запрос из чужой формы до них не доходит).
@@ -159,7 +159,7 @@ def create_app(config_overrides: dict = None) -> Flask:
     # шлёт JSON на /api/system/enable-https), так что снятие исключения ничего
     # не ломает. Если no-JS форму когда-нибудь добавят — csrf_token() доступен
     # глобально через context_processor, достаточно скрытого поля _csrf
-    # (как уже сделано для logout в base.html).
+    # (как уже сделано для logout в app.html).
     _CSRF_EXEMPT = {
         "/auth/login",
         "/api/system/enable-https",
@@ -167,6 +167,11 @@ def create_app(config_overrides: dict = None) -> Flask:
         "/api/system/restart-self",
     }
     _CSRF_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+    # Метка для ссылок на стили и скрипты панели: статика лежит в кэше браузера
+    # 30 дней, и без метки после обновления открывался бы прежний вид.
+    with os.scandir(os.path.join(app.static_folder, "panel")) as _files:
+        asset_v = format(max(int(f.stat().st_mtime) for f in _files), "x")
 
     @app.context_processor
     def _inject_csrf():
@@ -176,20 +181,9 @@ def create_app(config_overrides: dict = None) -> Flask:
                 tok = secrets.token_urlsafe(32)
                 session["_csrf"] = tok
             return tok
-        def public_base_url():
-            """Адрес, который увидит клиент в ссылке подписки. Пусто — его
-            пока нет: панель открыта через туннель, домен не задан."""
-            from app.core.relays import checked_sub_domain
-            from app.models import Setting
-            domain = (checked_sub_domain()
-                      or (Setting.get("panel_domain", "") or "").strip())
-            if domain:
-                return f"https://{domain}"
-            host = request.host.rsplit(":", 1)[0].strip("[]").lower()
-            if host in ("localhost", "127.0.0.1", "::1"):
-                return ""
-            return request.host_url.rstrip("/")
-        return {"csrf_token": csrf_token, "public_base_url": public_base_url}
+        from app.core.relays import public_base_url
+        return {"csrf_token": csrf_token, "public_base_url": public_base_url,
+                "asset_v": asset_v}
 
     @app.before_request
     def _csrf_and_session():
@@ -208,7 +202,9 @@ def create_app(config_overrides: dict = None) -> Flask:
                     or request.form.get("_csrf", ""))
             token = session.get("_csrf", "")
             if not (token and sent and hmac.compare_digest(sent, token)):
-                return jsonify({"error": "CSRF-токен отсутствует или неверен"}), 403
+                # stale — знак странице, что её пора обновить (core.js).
+                return jsonify({"error": "CSRF-токен отсутствует или неверен",
+                                "stale": True}), 403
 
     @app.after_request
     def _security_headers(resp):

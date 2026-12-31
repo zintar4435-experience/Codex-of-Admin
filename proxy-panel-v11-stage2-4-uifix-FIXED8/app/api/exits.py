@@ -230,7 +230,7 @@ def _validate_members(members) -> tuple[list | None, str | None]:
     bad = exits_core.prefix_conflicts(clean, all_tags)
     if bad:
         return None, ("Теги выходов пересекаются по началу (" + ", ".join(bad)
-                      + "). Переименуйте старый выход на странице «Маршрутизация».")
+                      + "). Удалите старый выход: «Выход» → «Другие серверы».")
     return clean, None
 
 

@@ -1,4 +1,10 @@
-"""Page views blueprint."""
+"""Page views blueprint.
+
+Панель — одна страница (templates/app.html), разделы рисуют скрипты из
+static/panel. У каждого раздела свой адрес: здесь адрес превращается в
+«какой раздел открыть». Прежние адреса страниц работают, чтобы не ломать
+закладки.
+"""
 from flask import Blueprint, render_template, redirect, url_for, request
 from flask_login import login_required
 from app.models import Setting
@@ -6,25 +12,23 @@ from app.models import Setting
 bp = Blueprint("views", __name__)
 
 
+def _app(sec: str = "", tab: str = "", flt: int | None = None):
+    """Страница панели, открытая на разделе sec (пусто — главный экран)."""
+    return render_template("app.html", start={"sec": sec, "tab": tab, "flt": flt})
+
+
 @bp.get("/")
 def index():
     return redirect(url_for("views.dashboard"))
 
+
+# --- Первая настройка --------------------------------------------------------
 
 @bp.get("/setup-progress")
 @login_required
 def setup_progress():
     domain = Setting.get("panel_domain", "")
     return render_template("pages/setup_progress.html", domain=domain)
-
-
-@bp.get("/dashboard")
-@login_required
-def dashboard():
-    # Домен необязателен: «Продолжить без домена» на странице настройки.
-    if not Setting.get("panel_domain") and Setting.get("setup_skipped") != "1":
-        return redirect(url_for("views.setup"))
-    return render_template("pages/dashboard.html")
 
 
 @bp.get("/setup")
@@ -69,58 +73,82 @@ def setup_post():
     return redirect(url_for("views.setup_progress"))
 
 
-@bp.get("/inbounds")
+# --- Разделы панели ----------------------------------------------------------
+
+@bp.get("/dashboard")
 @login_required
-def inbounds():
-    return render_template("pages/inbounds.html")
+def dashboard():
+    # Домен необязателен: «Продолжить без домена» на странице настройки.
+    if not Setting.get("panel_domain") and Setting.get("setup_skipped") != "1":
+        return redirect(url_for("views.setup"))
+    return _app()
+
+
+@bp.get("/people")
+@login_required
+def people():
+    return _app("ppl")
 
 
 @bp.get("/clients/<int:ib_id>")
 @login_required
 def clients(ib_id):
-    return render_template("pages/clients.html", inbound_id=ib_id)
+    """Люди одного подключения."""
+    return _app("ppl", flt=ib_id)
 
 
-@bp.get("/routing")
+@bp.get("/inbounds")
 @login_required
-def routing():
-    return render_template("pages/routing.html")
+def inbounds():
+    return _app("con")
 
 
-@bp.get("/cascade")
+@bp.get("/traffic")
 @login_required
-def cascade():
-    return render_template("pages/cascade.html")
-
-
-@bp.get("/relays")
-@login_required
-def relays():
-    return render_template("pages/relays.html")
+def traffic():
+    return _app("trf")
 
 
 @bp.get("/stealth")
 @login_required
 def stealth():
-    return render_template("pages/stealth.html")
+    return _app("stl")
+
+
+@bp.get("/relays")
+@login_required
+def relays():
+    return _app("rel")
+
+
+@bp.get("/cascade")
+@login_required
+def cascade():
+    return _app("ext")
 
 
 @bp.get("/security")
 @login_required
 def security():
-    return render_template("pages/security.html")
+    return _app("rul")
+
+
+@bp.get("/routing")
+@login_required
+def routing():
+    return _app("rul", tab="own")
 
 
 @bp.get("/split-tunnel")
 @login_required
 def split_tunnel():
-    return render_template("pages/split_tunnel.html")
+    return _app("rul", tab="lst")
 
 
 @bp.get("/server")
 @login_required
 def server():
-    return render_template("pages/server.html")
+    return _app("srv")
 
 
 # Старые URL /system и /settings — теперь редиректы на /server.

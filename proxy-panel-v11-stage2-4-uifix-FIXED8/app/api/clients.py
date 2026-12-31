@@ -24,10 +24,14 @@ bp = Blueprint("clients", __name__)
 # ---------------------------------------------------------------------------
 
 def _server(inbound: Inbound) -> str:
-    """Возвращает адрес сервера: домен inbound → panel_domain → server_ip."""
+    """Адрес сервера для ссылки: домен inbound → panel_domain → server_ip →
+    определённый самой панелью. Без последнего шага ссылки на панели без
+    домена выходили с пустым адресом, пока владелец не сохранит настройки."""
+    from app.core.relays import target_ip
     return (inbound.domain
             or Setting.get("panel_domain", "")
-            or Setting.get("server_ip", ""))
+            or Setting.get("server_ip", "")
+            or target_ip())
 
 
 def _port(inbound: Inbound) -> str:
@@ -308,6 +312,20 @@ def _validate_client_flow(inbound: Inbound, flow) -> str | None:
 # ---------------------------------------------------------------------------
 # CRUD endpoints
 # ---------------------------------------------------------------------------
+
+@bp.get("/")
+@login_required
+def list_all_clients():
+    """Люди всех подключений разом — раздел «Люди» показывает их одним
+    списком. Поля те же, что у list_clients."""
+    result = []
+    for inbound in Inbound.query.order_by(Inbound.id).all():
+        for c in inbound.clients:
+            d = c.to_dict()
+            d["link"] = generate_link(c, inbound)
+            result.append(d)
+    return jsonify(result)
+
 
 @bp.get("/inbound/<int:ib_id>")
 @login_required

@@ -76,9 +76,9 @@ def _validate_reality_ready(port: int, tcfg: dict) -> str | None:
     API-клиент может прислать пустые.
     """
     if not (tcfg.get("reality_public_key") or "").strip():
-        return "Reality: не заданы ключи. Нажмите «Перегенерировать» в форме."
+        return "Reality: не заданы ключи. Нажмите «Сделать новые ключи»."
     if not (tcfg.get("reality_private_key") or "").strip():
-        return "Reality: не задан приватный ключ. Нажмите «Перегенерировать»."
+        return "Reality: не задан приватный ключ. Нажмите «Сделать новые ключи»."
 
     if port == 443:
         # shared-443: serverNames подставляет сервер из panel_domain + naive.
