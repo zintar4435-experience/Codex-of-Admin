@@ -39,6 +39,29 @@ def _port(inbound: Inbound) -> str:
     return str(inbound.port) if inbound.port is not None else ""
 
 
+_KINDS = {"vless": "VLESS", "vmess": "VMess", "trojan": "Trojan", "shadowsocks": "Shadowsocks",
+          "naive": "NaiveProxy", "socks": "SOCKS5", "ssh": "SSH"}
+
+
+def _label(client: Client, inbound: Inbound) -> str:
+    """Имя в ссылке (после «#») — под ним человек видит сервер в приложении.
+
+    Название сервера задаёт владелец («Сервер» → «Настройки»). Пока оно пустое,
+    остаётся имя человека, как раньше. Подключений у человека несколько —
+    добавляем вид, а одинаковым ещё и номер: иначе в списке серверов стоят
+    строки с одним и тем же именем и выбрать не из чего (отзывы, 31.12.2026)."""
+    base = Setting.get("server_title", "") or client.name or inbound.tag
+    kind = _KINDS.get(inbound.protocol, inbound.protocol)
+    mine = [client]
+    if client.share_token:
+        mine = [c for c in Client.query.filter_by(share_token=client.share_token).order_by(Client.id)
+                if c.id == client.id or c.is_active and c.inbound and c.inbound.enabled]
+    if len(mine) < 2:
+        return base
+    same = [c.id for c in mine if c.id == client.id or c.inbound.protocol == inbound.protocol]
+    return f"{base} · {kind}" + (f" {same.index(client.id) + 1}" if len(same) > 1 else "")
+
+
 def _transport_link_params(inbound: "Inbound", tcfg: dict) -> dict:
     """Параметры транспорта для share-ссылки (vless/trojan).
 
@@ -75,7 +98,7 @@ def _vmess_link(client: Client, inbound: Inbound) -> str:
     is_grpc = net == "grpc"
     obj = {
         "v": "2",
-        "ps": client.name,
+        "ps": _label(client, inbound),
         "add": server,
         "port": _port(inbound),
         "id": client.uuid,
@@ -121,7 +144,7 @@ def _vless_link(client: Client, inbound: Inbound) -> str:
         if not tcfg.get("host"):
             params["host"] = inbound.domain or ""
         qs = urllib.parse.urlencode(params)
-        name = urllib.parse.quote(client.name or inbound.tag)
+        name = urllib.parse.quote(_label(client, inbound))
         return f"vless://{client.uuid}@{inbound.domain}:443?{qs}#{name}"
     if inbound.tls_enabled:
         params["security"] = "tls"
@@ -147,7 +170,7 @@ def _vless_link(client: Client, inbound: Inbound) -> str:
         params["flow"] = client.flow
 
     qs = urllib.parse.urlencode(params)
-    return f"vless://{client.uuid}@{server}:{_port(inbound)}?{qs}#{urllib.parse.quote(client.name)}"
+    return f"vless://{client.uuid}@{server}:{_port(inbound)}?{qs}#{urllib.parse.quote(_label(client, inbound))}"
 
 
 def _trojan_link(client: Client, inbound: Inbound) -> str:
@@ -160,7 +183,7 @@ def _trojan_link(client: Client, inbound: Inbound) -> str:
     if sni:
         params["sni"] = sni
     qs = urllib.parse.urlencode(params)
-    return f"trojan://{urllib.parse.quote(password)}@{server}:{_port(inbound)}?{qs}#{urllib.parse.quote(client.name)}"
+    return f"trojan://{urllib.parse.quote(password)}@{server}:{_port(inbound)}?{qs}#{urllib.parse.quote(_label(client, inbound))}"
 
 
 def _shadowsocks_link(client: Client, inbound: Inbound) -> str:
@@ -176,7 +199,7 @@ def _shadowsocks_link(client: Client, inbound: Inbound) -> str:
     userinfo = base64.urlsafe_b64encode(
         f"{method}:{password}".encode()
     ).decode().rstrip("=")
-    return f"ss://{userinfo}@{server}:{_port(inbound)}#{urllib.parse.quote(client.name)}"
+    return f"ss://{userinfo}@{server}:{_port(inbound)}#{urllib.parse.quote(_label(client, inbound))}"
 
 
 def _naive_link(client: Client, inbound: Inbound) -> str:
@@ -190,7 +213,7 @@ def _naive_link(client: Client, inbound: Inbound) -> str:
     # Метка расположения сервера (см. app/core/server_region.py) — query перед
     # #имя: парсер приложения читает её из стандартных параметров URI.
     region = urllib.parse.urlencode({server_region.LINK_PARAM: server_region.for_inbound(inbound)})
-    return f"naive+https://{urllib.parse.quote(username)}:{urllib.parse.quote(password)}@{domain}:443?{region}#{urllib.parse.quote(client.name)}"
+    return f"naive+https://{urllib.parse.quote(username)}:{urllib.parse.quote(password)}@{domain}:443?{region}#{urllib.parse.quote(_label(client, inbound))}"
 
 
 def _socks_link(client: Client, inbound: Inbound) -> str:
@@ -202,7 +225,7 @@ def _socks_link(client: Client, inbound: Inbound) -> str:
     # иначе авторизация не сойдётся (баг с пустым паролем в ссылке).
     password = client.password or client.uuid
     userinfo = base64.b64encode(f"{username}:{password}".encode()).decode()
-    return f"socks5://{userinfo}@{server}:{_port(inbound)}#{urllib.parse.quote(client.name)}"
+    return f"socks5://{userinfo}@{server}:{_port(inbound)}#{urllib.parse.quote(_label(client, inbound))}"
 
 
 def _ssh_link(client: Client, inbound: Inbound) -> str | None:
@@ -252,7 +275,7 @@ def _ssh_link(client: Client, inbound: Inbound) -> str | None:
 
     query = "&".join(params)
     return (f"ssh://{urllib.parse.quote(username)}@{server}:{port}"
-            f"?{query}#{urllib.parse.quote(client.name)}")
+            f"?{query}#{urllib.parse.quote(_label(client, inbound))}")
 
 
 LINK_GENERATORS = {

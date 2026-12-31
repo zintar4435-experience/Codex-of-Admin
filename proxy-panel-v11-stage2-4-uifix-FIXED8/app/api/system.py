@@ -838,6 +838,8 @@ ALLOWED_SETTINGS = {
     # app/core/server_region.py). Xray/Caddy не трогает — влияет только на
     # метку в ссылках клиентов.
     "server_region",
+    # Название сервера для людей: имя в ссылках и заголовок подписки.
+    "server_title",
 }
 
 XRAY_SETTINGS = {
@@ -943,6 +945,13 @@ def _validate_setting(key: str, value) -> tuple[bool, str | None, object]:
                 + " или ".join(server_region.REGIONS)
             ), None
         return True, None, normalized
+    if key == "server_title":
+        # Попадает в ссылки и в заголовок ответа: одна строка, без управляющих
+        # символов. Пусто — названия нет, в ссылках имя человека.
+        title = " ".join("".join(c if c.isprintable() else " " for c in str(value or "")).split())
+        if len(title) > 40:
+            return False, "Название сервера: не длиннее 40 символов", None
+        return True, None, title
     if key == "server_ip":
         # Этот ключ — display-only (показывается в подписке/UI). Если
         # юзер хочет руками задать «логичный» IP отличный от detected —

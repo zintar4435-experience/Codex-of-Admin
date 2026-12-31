@@ -52,7 +52,7 @@
     { id: 1, name: 'Российские сайты', list_type: 'domain', action: 'direct', source_url: null, entry_count: 2, last_updated: null, enabled: true, content: 'geosite:category-ru\ngeosite:yandex' },
     { id: 2, name: 'Реклама', list_type: 'domain', action: 'block', source_url: 'https://lists.example.org/ads.txt', entry_count: 14210, last_updated: ago(200), enabled: false, content: 'domain:ads.example' },
   ];
-  const set = { panel_domain: 'panel.example.com', acme_email: 'admin@example.org', server_ip: '', server_region: 'intl', xray_log_level: 'warning', xray_domain_strategy: 'IPIfNonMatch', xray_api_port: '10085', xray_dns: '', xray_dns_query_strategy: 'UseIP', xray_access_log: '0' };
+  const set = { server_title: 'Германия', panel_domain: 'panel.example.com', acme_email: 'admin@example.org', server_ip: '', server_region: 'intl', xray_log_level: 'warning', xray_domain_strategy: 'IPIfNonMatch', xray_api_port: '10085', xray_dns: '', xray_dns_query_strategy: 'UseIP', xray_access_log: '0' };
   const tf = { enabled: false, recovery_left: 0 };
   const deed = (id, m, action, target_name, details, username, ip) => ({ id, timestamp: ago(m), username: username === undefined ? 'admin' : username, action, target_type: null, target_id: null, target_name, ip: ip || '192.0.2.7', details: details || null });
   const audit = [

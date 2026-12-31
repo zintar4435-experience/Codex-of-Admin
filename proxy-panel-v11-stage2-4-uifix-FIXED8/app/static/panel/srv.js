@@ -42,7 +42,7 @@
 
   // ── Настройки ─────────────────────────────────────────────────
   const DEF = {
-    panel_domain: '', acme_email: '', server_ip: '', server_region: 'intl',
+    server_title: '', panel_domain: '', acme_email: '', server_ip: '', server_region: 'intl',
     xray_log_level: 'warning', xray_domain_strategy: 'IPIfNonMatch', xray_api_port: '10085',
     xray_dns: '', xray_dns_query_strategy: 'UseIP', xray_access_log: '0',
   };
@@ -52,7 +52,9 @@
 
   function setView(st) {
     const dom = was('panel_domain'), nd = now('panel_domain'), I = D.ip || {};
-    let h = '<div class="two"><div>' + (dom
+    let h = ui.inp('server_title', 'Название сервера', { v: was('server_title'), maxlength: 40, 'data-live': true, placeholder: 'Например: Германия', help: 'Под этим именем сервер видят люди в приложении. Без него там стоит имя человека, и серверы не различить.' })
+      + (now('server_title') !== was('server_title') ? ui.nt('У людей поменяется само в течение дня. Сразу — если в приложении нажать «Обновить список».') : '')
+      + '<div class="two"><div>' + (dom
       ? ui.inp('panel_domain', 'Домен панели', { v: dom, inputmode: 'url', 'data-live': true })
       : ui.lab('Домен панели') + ui.nt('Не подключён. С доменом панель откроется по защищённому адресу, а у людей заработает подписка.') + '<div class="bt"><a class="alt" href="/setup">Подключить домен</a></div>')
       + '</div><div>' + ui.inp('acme_email', 'Почта для сертификата', { v: was('acme_email'), type: 'email', placeholder: 'admin@example.com', help: 'На неё пишут, если сертификат не продлился.' }) + '</div></div>';
@@ -185,7 +187,7 @@
   };
   const TOGGLE = { 'inbound.toggle': ['Включено подключение', 'Выключено подключение'], 'client.toggle': ['Открыт доступ', 'Закрыт доступ'] };
   const SETS = {
-    panel_domain: 'домен', acme_email: 'почта', server_ip: 'адрес сервера', server_region: 'где стоит сервер', xray_log_level: 'журнал', xray_domain_strategy: 'domain strategy',
+    server_title: 'название сервера', panel_domain: 'домен', acme_email: 'почта', server_ip: 'адрес сервера', server_region: 'где стоит сервер', xray_log_level: 'журнал', xray_domain_strategy: 'domain strategy',
     xray_api_port: 'порт подсчёта трафика', xray_dns: 'DNS', xray_dns_query_strategy: 'адреса DNS', xray_access_log: 'запись посещений',
   };
   const KINDS = [['', 'Все действия'], ['auth.', 'Входы'], ['client.', 'Люди'], ['inbound.', 'Подключения'], ['relay.', 'Промежуточные'], ['exit', 'Выход: серверы и группы'], ['outbound.', 'Выход: прокси'],
@@ -292,7 +294,7 @@
       },
 
       async save() {
-        const b = diff(['panel_domain', 'acme_email', 'server_ip', 'server_region']), old = was('panel_domain');
+        const b = diff(['server_title', 'panel_domain', 'acme_email', 'server_ip', 'server_region']), old = was('panel_domain');
         await put(b);
         if (!('panel_domain' in b) && !('acme_email' in b)) return;
         // Caddy заново берёт домен; если мы открыты по старому, связь тут и оборвётся.

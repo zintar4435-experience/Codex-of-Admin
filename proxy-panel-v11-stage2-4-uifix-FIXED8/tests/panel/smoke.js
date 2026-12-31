@@ -216,9 +216,10 @@ const settle = () => new Promise(r => later(r, 25));
   P.open('srv');
   for (const n of ['ver', 'upd']) { await press('srv', n); look('сервер, ' + n); }
   await press('srv', 're', ['xray']);
-  P.open('srv', { tab: 'set', f: { acme_email: 'new@example.org', server_region: 'ru' } });
+  P.open('srv', { tab: 'set', f: { server_title: 'Финляндия', acme_email: 'new@example.org', server_region: 'ru' } });
   look('настройки изменены');
   await press('srv', 'save');
+  if (D.set.server_title !== 'Финляндия') fault('название сервера не сохранилось');
   P.open('srv', { tab: 'set', f: { bk: { name: 'copy.json', text: async () => '{"format":"x"}' }, bkm: 'replace' } });
   look('копия выбрана');
   await press('srv', 'load');

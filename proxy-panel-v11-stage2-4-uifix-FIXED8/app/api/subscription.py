@@ -17,7 +17,7 @@ import base64
 from datetime import timezone
 from flask import Blueprint, abort, Response, request
 
-from app.models import Client
+from app.models import Client, Setting
 from app.api.clients import generate_link
 from app.core import relays as relays_core
 
@@ -112,6 +112,12 @@ def subscription(token: str):
         # запрещено её кэшировать.
         "Cache-Control": "no-store, no-cache, must-revalidate",
     }
+    # Название сервера — под ним приложение показывает эту подписку. Заголовок
+    # общепринятый (Happ, Hiddify, v2rayTun…); base64 — потому что в заголовке
+    # допустима только латиница.
+    title = Setting.get("server_title", "")
+    if title:
+        headers["Profile-Title"] = "base64:" + base64.b64encode(title.encode("utf-8")).decode("ascii")
     # Промежуточные серверы для приложения Codex of Connect
     # (app/core/relays.py). Чужие клиенты заголовок
     # игнорируют; без промежуточных серверов его нет вовсе.
