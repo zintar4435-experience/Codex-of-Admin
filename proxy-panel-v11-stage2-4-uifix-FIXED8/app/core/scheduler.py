@@ -11,9 +11,10 @@ Job list:
   3. Poll nftables counters every minute → update SSH client traffic.
   4. Check client expiry / over-limit → disable + re-apply configs.
   5. Auto-update split-tunnel lists from remote URLs (daily).
+  6. Delete per-minute traffic records older than 30 days (every 6 hours).
 """
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.triggers.interval import IntervalTrigger
 
@@ -312,6 +313,40 @@ def _cleanup_audit_logs():
             log.info("audit cleanup: удалено %d записей старше %d дней", deleted, days)
 
 
+# Поминутные записи трафика. Панель показывает не больше 7 дней, а итоги по
+# людям лежат отдельно (clients.traffic_used_*) и очисткой не затрагиваются.
+_TRAFFIC_HISTORY_DAYS = 30
+_TRAFFIC_CLEANUP_BATCH = 20000
+
+
+def _cleanup_traffic_history():
+    """Удалить поминутные записи трафика старше месяца.
+
+    Раньше они копились вечно: база и её ежедневные копии только росли.
+    Удаляем частями: первая очистка старой базы может быть большой, а запись в
+    SQLite одна на всех, и панель не должна её ждать.
+    """
+    import time
+    from sqlalchemy import select
+    from app.models import db, TrafficStat
+
+    app = _get_app()
+    with app.app_context():
+        cutoff = datetime.now(timezone.utc) - timedelta(days=_TRAFFIC_HISTORY_DAYS)
+        old = (select(TrafficStat.id).where(TrafficStat.recorded_at < cutoff)
+               .limit(_TRAFFIC_CLEANUP_BATCH).correlate(None))
+        total = 0
+        while True:
+            n = TrafficStat.query.filter(TrafficStat.id.in_(old)).delete(synchronize_session=False)
+            db.session.commit()
+            total += n
+            if n < _TRAFFIC_CLEANUP_BATCH:
+                break
+            time.sleep(0.2)
+        if total:
+            log.info("traffic cleanup: удалено %d записей старше %d дней", total, _TRAFFIC_HISTORY_DAYS)
+
+
 # ---------------------------------------------------------------------------
 # App reference (set during init)
 # ---------------------------------------------------------------------------
@@ -392,6 +427,12 @@ def run_blocking(app):
         _cleanup_audit_logs,
         trigger=IntervalTrigger(hours=24),
         id="cleanup_audit_logs",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _cleanup_traffic_history,
+        trigger=IntervalTrigger(hours=6),
+        id="cleanup_traffic_history",
         replace_existing=True,
     )
 

@@ -542,6 +542,15 @@ def _ensure_schema():
                 if col not in existing:
                     conn.execute(text(f"ALTER TABLE relays ADD COLUMN {col} {ddl}"))
 
+    # --- traffic_stats: индексы (2026-12-31) ---
+    # create_all() не добавляет их в уже существующую таблицу. Без них удаление
+    # человека и график за сутки перебирали бы всю историю.
+    if "traffic_stats" in inspector.get_table_names():
+        with db.engine.begin() as conn:
+            for col in ("client_id", "recorded_at"):
+                conn.execute(text(
+                    f"CREATE INDEX IF NOT EXISTS ix_traffic_stats_{col} ON traffic_stats ({col})"))
+
     # --- users: поля двухфакторной аутентификации (TOTP) ---
     # Старые БД не имеют этих колонок; добавляем с безопасными значениями
     # по умолчанию (2FA выключена, секрета нет) — на вход это не влияет.

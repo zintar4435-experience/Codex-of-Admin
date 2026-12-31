@@ -249,6 +249,24 @@ const settle = () => new Promise(r => later(r, 25));
   await press('srv', 'more');
   look('действия, ещё');
 
+  // ── Сервер замолчал: кнопка не должна крутиться вечно ─────────
+  where = 'сервер молчит';
+  const mute = o => new Promise((_ok, no) => o.signal.addEventListener('abort', () => no(new Error('стоп'))));
+  let tries = 0;
+  G.PANEL.fetch = (_u, o) => { tries++; return mute(o); };
+  for (const [method, want] of [['GET', 2], ['POST', 1]]) {
+    tries = 0;
+    const e = await P.api(method, '/api/inbounds/').then(() => null, x => x);
+    if (!e || !e.net || tries !== want) fault(`${method}: попыток ${tries}, ошибка ${e && e.message}`);
+  }
+  // Удаление дошло, а ответ потерялся: повтор отвечает «уже нет», это успех.
+  tries = 0;
+  G.PANEL.fetch = (_u, o) => ++tries === 1 ? mute(o)
+    : Promise.resolve({ ok: false, status: 404, redirected: false, json: async () => ({}) });
+  await P.api('DELETE', '/api/inbounds/1').catch(e => fault('удаление: ' + e.message));
+  if (tries !== 2) fault('удаление: попыток ' + tries);
+  G.PANEL.fetch = DEMO.fetch;
+
   if (seen < 200) { where = 'обход'; fault('осмотрено экранов: ' + seen + ', должно быть больше'); }
   process.stdout.write(bad.length ? `Ошибок: ${bad.length}\n\n${bad.slice(0, 40).join('\n\n')}\n` : `Осмотрено экранов: ${seen}, ошибок нет\n`);
   process.exit(bad.length ? 1 : 0);

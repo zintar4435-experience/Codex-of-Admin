@@ -1046,9 +1046,7 @@ def traffic_history():
     возвращается пустой массив — фронт показывает заглушку.
 
     Реализация в Python (без SQLite-specific strftime) ради переносимости
-    на случай миграции на Postgres. Запрос идёт по recorded_at; на больших
-    объёмах TrafficStat имеет смысл добавить индекс на recorded_at
-    (сейчас его нет — table scan терпим, потому что период не более 7 дней).
+    на случай миграции на Postgres. Запрос идёт по recorded_at (есть индекс).
     """
     from datetime import datetime, timedelta, timezone
     from app.models import TrafficStat
@@ -1072,7 +1070,8 @@ def traffic_history():
         buckets[cursor.isoformat()] = [0, 0]
         cursor += timedelta(hours=1)
 
-    rows = TrafficStat.query.filter(TrafficStat.recorded_at >= bucket_start).all()
+    rows = (TrafficStat.query.filter(TrafficStat.recorded_at >= bucket_start)
+            .with_entities(TrafficStat.recorded_at, TrafficStat.delta_up, TrafficStat.delta_down))
     for r in rows:
         rec = r.recorded_at
         if rec.tzinfo is None:

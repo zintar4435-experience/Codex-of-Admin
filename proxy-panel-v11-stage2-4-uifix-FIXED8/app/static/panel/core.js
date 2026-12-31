@@ -67,8 +67,31 @@ window.P = (function () {
   const fail = e => { console.error(e); if (!e.quiet) say(e.message || 'Что-то пошло не так', 'bad'); };
 
   // ── Запросы к серверу ─────────────────────────────────────────
+  // Перезапуск Caddy или Xray может оборвать связь молча: ответа уже не будет,
+  // а браузер ждёт его без конца. Поэтому у каждого запроса есть предел.
+  const LONG = /\/(stealth|split-tunnel|exits|backup)\/|\/(update|sub-check)$/;
+  const reread = method => method === 'GET' || method === 'DELETE';
+  const noReply = late => Object.assign(new Error(late
+    ? 'Сервер долго не отвечает. Возможно, всё уже сделано: обновите страницу и проверьте.'
+    : 'Панель не отвечает. Проверьте интернет и попробуйте ещё раз.'), { net: true });
+
+  /** Чтение и удаление при обрыве повторяем сами: второй раз не повредит. */
   async function api(method, url, body) {
-    const o = { method, cache: 'no-store', headers: {} };
+    try { return await ask(method, url, body); } catch (e) { if (!e.net || !reread(method)) throw e; }
+    await wait(1000);
+    try { return await ask(method, url, body); } catch (e) {
+      // Первая попытка дошла, потерялся только ответ.
+      if (method === 'DELETE' && e.status === 404) return {};
+      throw e;
+    }
+  }
+  async function ask(method, url, body) {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), method === 'GET' ? 25000 : LONG.test(url) ? 180000 : 60000);
+    try { return await once(method, url, body, stop.signal); } finally { clearTimeout(timer); }
+  }
+  async function once(method, url, body, signal) {
+    const o = { method, signal, cache: 'no-store', headers: {} };
     if (method !== 'GET') {
       o.headers['X-CSRF-Token'] = CFG.csrf || '';
       if (body instanceof FormData) o.body = body;
@@ -78,9 +101,7 @@ window.P = (function () {
     try {
       r = await (CFG.fetch || window.fetch.bind(window))(url, o);
     } catch (_) {
-      const e = new Error('Панель не отвечает. Проверьте интернет и попробуйте ещё раз.');
-      e.net = true;
-      throw e;
+      throw noReply(signal.aborted);
     }
     // Вход истёк: сервер отвечает страницей входа вместо данных.
     if (r.status === 401 && !/change-password/.test(url) || r.redirected && /\/auth\/login/.test(r.url)) {
@@ -89,7 +110,10 @@ window.P = (function () {
       e.quiet = true;
       throw e;
     }
-    const data = await r.json().catch(() => ({}));
+    const data = await r.json().catch(e => {
+      if (e instanceof SyntaxError) return {};  // ответ пришёл, но это не данные
+      throw noReply(signal.aborted);            // связь оборвалась на полуслове
+    });
     if (!r.ok) {
       // Пароль сменили или вошли заново в другой вкладке: защитный код этой
       // страницы устарел, нужен новый.
@@ -113,7 +137,7 @@ window.P = (function () {
     for (let i = 0; i < 30; i++) {
       await wait(1200);
       let s;
-      try { s = await api('GET', '/api/system/apply-status/' + encodeURIComponent(id)); } catch (_) { return; }
+      try { s = await api('GET', '/api/system/apply-status/' + encodeURIComponent(id)); } catch (e) { if (e.net) continue; return; }
       if (s.status === 'ok') { if (s.msg) say(s.msg, 'warn'); return; }
       if (s.status === 'error') { say('Не применилось: ' + (s.msg || 'причина неизвестна'), 'bad'); return; }
       if (s.status === 'unknown') return;

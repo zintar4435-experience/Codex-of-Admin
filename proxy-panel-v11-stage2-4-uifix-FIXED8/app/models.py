@@ -6,6 +6,7 @@ import json
 from datetime import datetime, timezone
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import UserMixin
+from sqlalchemy import event
 from werkzeug.security import generate_password_hash, check_password_hash
 
 db = SQLAlchemy()
@@ -241,7 +242,6 @@ class Client(db.Model):
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     inbound = db.relationship("Inbound", back_populates="clients")
-    traffic_history = db.relationship("TrafficStat", back_populates="client", cascade="all, delete-orphan")
 
     @property
     def is_expired(self) -> bool:
@@ -309,12 +309,22 @@ class TrafficStat(db.Model):
     __tablename__ = "traffic_stats"
 
     id = db.Column(db.Integer, primary_key=True)
-    client_id = db.Column(db.Integer, db.ForeignKey("clients.id"), nullable=False)
-    recorded_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    client_id = db.Column(db.Integer, db.ForeignKey("clients.id"), nullable=False, index=True)
+    recorded_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)
     delta_up = db.Column(db.BigInteger, default=0)
     delta_down = db.Column(db.BigInteger, default=0)
 
-    client = db.relationship("Client", back_populates="traffic_history")
+
+# Связи Client ↔ TrafficStat нет НАМЕРЕННО. С cascade="all, delete-orphan"
+# удаление человека сначала поднимало в память всю его историю: запись в минуту
+# за месяцы — это сотни тысяч объектов. На сервере с 4 ГБ удаление старого
+# подключения съело всю память, и система убила панель (2026-12-31).
+# Стираем одним запросом; событие срабатывает при любом удалении человека:
+# самого, вместе с подключением или при загрузке копии с заменой.
+@event.listens_for(Client, "before_delete")
+def _drop_traffic_history(_mapper, connection, client):
+    stats = TrafficStat.__table__
+    connection.execute(stats.delete().where(stats.c.client_id == client.id))
 
 
 # ---------------------------------------------------------------------------
