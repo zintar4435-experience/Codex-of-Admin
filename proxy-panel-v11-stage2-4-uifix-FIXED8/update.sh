@@ -655,6 +655,45 @@ NAIVEINFO
     echo ""
 }
 
+# Сторож (cron, каждые 2 минуты) поднимает остановленную панель. Во время
+# обновления это вредно: он запускал её, пока venv ещё собирался, и обновление
+# обрывалось на «gunicorn: not found». Отметка времени вперёд понятна и сторожу
+# прежних версий: пока она не прошла, он ничего не трогает.
+WATCHDOG_STATE="/var/lib/proxy-panel/watchdog.state"
+
+pause_watchdog() {
+    mkdir -p "$(dirname "${WATCHDOG_STATE}")"
+    # Снимается при любом выходе, в том числе по ошибке: тогда сторож сам
+    # поднимет панель. Если обновление убили — отметка истечёт за 20 минут.
+    trap 'rm -f "${WATCHDOG_STATE}"' EXIT
+    echo "$(( $(date +%s) + 900 ))" > "${WATCHDOG_STATE}"
+    # Сторож, запущенный до отметки, её не видел — ждём, пока закончит.
+    local i
+    for i in {1..30}; do
+        pgrep -f /usr/local/bin/proxy-panel-watchdog.sh >/dev/null 2>&1 || break
+        sleep 1
+    done
+    # Он мог записать поверх своё время.
+    echo "$(( $(date +%s) + 900 ))" > "${WATCHDOG_STATE}"
+}
+
+# Неудачный первый запуск не обрывает обновление: раньше из-за него не
+# запускался шедулер.
+start_panel_services() {
+    local ok=true
+    info "Запуск сервиса proxy-panel..."
+    if ! systemctl start proxy-panel; then
+        warn "Панель не поднялась с первого раза — запускаю ещё раз..."
+        sleep 3
+        systemctl restart proxy-panel || ok=false
+    fi
+    info "Запуск шедулера..."
+    systemctl start proxy-panel-scheduler \
+        || warn "Шедулер не запустился: journalctl -u proxy-panel-scheduler -n 50"
+    $ok || error "Файлы обновлены, но панель не запустилась.
+Причина будет в выводе: journalctl -u proxy-panel -n 50 --no-pager"
+}
+
 # ─────────────────────────────────────────────────────────────
 # update_panel — синхронизирует файлы панели, не трогает БД
 # ─────────────────────────────────────────────────────────────
@@ -729,6 +768,7 @@ PYCHECK
     [[ -f "${PANEL_DIR}/VERSION" ]] && version_before=$(cat "${PANEL_DIR}/VERSION")
     info "Версия до:  ${version_before}"
 
+    pause_watchdog
     info "Остановка сервиса proxy-panel..."
     systemctl stop proxy-panel
     systemctl stop proxy-panel-scheduler 2>/dev/null || true
@@ -806,10 +846,7 @@ PYCHECK
     install_egress_guard || true
     harden_code_permissions
 
-    info "Запуск сервиса proxy-panel..."
-    systemctl start proxy-panel
-    info "Запуск шедулера..."
-    systemctl start proxy-panel-scheduler
+    start_panel_services
 
     local version_after="не определена"
     [[ -f "${PANEL_DIR}/VERSION" ]] && version_after=$(cat "${PANEL_DIR}/VERSION")

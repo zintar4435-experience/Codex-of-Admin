@@ -1,6 +1,8 @@
 """Замки на исправления безопасности. Каждый тест — конкретная бывшая дыра."""
 import json
+import os
 import re
+import subprocess
 import time
 from pathlib import Path
 
@@ -55,6 +57,36 @@ def test_scripts_keep_the_locks():
         assert not re.search(r'chown -R "\$\{PANEL_USER\}:\$\{PANEL_USER\}" "\$\{PANEL_DIR\}"\s*$', s, re.M)
     assert "ExecStartPre=+" not in install
     assert "0.0.0.0:5000}" not in install
+
+
+def test_update_pauses_the_watchdog(tmp_path):
+    """Сторож поднимал панель посреди обновления, пока venv ещё собирался."""
+    src = (ROOT / "update.sh").read_text(encoding="utf-8")
+    body = src[src.index("update_panel() {"):]
+    assert body.index("pause_watchdog") < body.index("systemctl stop proxy-panel")
+    assert body.index("build_panel_venv") < body.index("start_panel_services")
+
+    # Настоящий сторож против отметки, которую ставит обновление.
+    script = tmp_path / "watchdog.sh"
+    script.write_text(src.split("<<'WATCHDOG'\n", 1)[1].split("\nWATCHDOG\n", 1)[0] + "\n",
+                      encoding="utf-8")
+    calls, state = tmp_path / "calls", tmp_path / "state"
+    for name, text in (("systemctl", 'echo "$*" >> "$WD_CALLS"\n[ "$1" = is-enabled ]\n'),
+                       ("sleep", "exit 0\n")):
+        (tmp_path / name).write_text("#!/bin/sh\n" + text, encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+
+    def starts_services(mark):
+        calls.write_text("")
+        state.write_text(str(int(time.time()) + mark))
+        subprocess.run(["bash", str(script)], check=True, timeout=30, env={
+            **os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "WD_SYSTEMCTL": str(tmp_path / "systemctl"), "WD_CALLS": str(calls),
+            "WD_STATE": str(state), "WD_LOG": str(tmp_path / "log")})
+        return "start " in calls.read_text()
+
+    assert starts_services(-1000)
+    assert not starts_services(900)
 
 
 # --- вход --------------------------------------------------------------------
