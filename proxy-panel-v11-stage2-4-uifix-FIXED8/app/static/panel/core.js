@@ -61,6 +61,8 @@ window.P = (function () {
     x.setAttribute('aria-label', 'Закрыть');
     x.onclick = () => el.remove();
     el.append(s, x);
+    // Обычные сменяют друг друга, а ошибки остаются, пока их не прочтут.
+    if (!kind) $$('.say:not(.bad):not(.warn)', box).forEach(q => q.remove());
     box.append(el);
     setTimeout(() => el.remove(), kind ? 14000 : 4500);
   }
