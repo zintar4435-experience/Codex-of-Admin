@@ -54,8 +54,14 @@
   ];
   const set = { server_title: 'Германия', panel_domain: 'panel.example.com', acme_email: 'admin@example.org', server_ip: '', server_region: 'intl', xray_log_level: 'warning', xray_domain_strategy: 'IPIfNonMatch', xray_api_port: '10085', xray_dns: '', xray_dns_query_strategy: 'UseIP', xray_access_log: '0' };
   const tf = { enabled: false, recovery_left: 0 };
+  const devices = [
+    { id: 'demo-phone', name: 'Телефон', kind: 'phone', created_at: ago(9000), last_seen_at: ago(12), last_ip: '192.0.2.7', current: false },
+    { id: 'demo-pc', name: '<b>root</b>', kind: 'pc', created_at: ago(3000), last_seen_at: null, last_ip: null, current: false },
+  ];
+  let joins = 0;                    // через сколько опросов «подключится» новое устройство
   const deed = (id, m, action, target_name, details, username, ip) => ({ id, timestamp: ago(m), username: username === undefined ? 'admin' : username, action, target_type: null, target_id: null, target_name, ip: ip || '192.0.2.7', details: details || null });
   const audit = [
+    deed(14, 2, 'device.add', 'Телефон'), deed(13, 3, 'client.toggle', 'Аня', { enabled: true, device: 'Телефон' }),
     deed(12, 4, 'auth.login'), deed(11, 30, 'client.update', 'Марат', { fields: ['traffic_limit_down'] }), deed(10, 95, 'client.reset_traffic', 'Оля'), deed(9, 700, 'service.restart', 'xray', { ok: true, message: 'Xray перезапущен' }),
     deed(8, 1500, 'auth.login_failed', null, { reason: 'bad_credentials' }, '<b>root</b>', '198.51.100.99'), deed(7, 1600, 'client.toggle', 'Дядя Витя', { enabled: false }), deed(6, 3000, 'settings.update', null, { keys: ['xray_dns', 'panel_domain'] }),
     deed(5, 4000, 'inbound.create', 'naive-7b1c', { protocol: 'naive', port: 443 }), deed(4, 5000, 'relay.settings', 'variants=on'), deed(3, 6000, 'xray.update', 'xray', { version: '25.10.15', ok: false, reason: 'timeout' }), deed(2, 7000, 'inbound.toggle', 'ssh-u8d3', { enabled: false }, null), deed(1, 8000, 'thing.create', 'неизвестное'),
@@ -102,6 +108,9 @@
     ['POST', '/api/system/2fa/setup', () => ({ secret: 'JBSWY3DPEHPK3PXP', uri: 'otpauth://totp/Codex:admin?secret=JBSWY3DPEHPK3PXP&issuer=Codex' })],
     ['POST', '/api/system/2fa/enable', () => { Object.assign(tf, { enabled: true, recovery_left: 8 }); return ok({ recovery_codes: ['a1b2-c3d4', 'e5f6-g7h8', 'j9k1-m2n3', 'p4q5-r6s7'] }); }],
     ['POST', '/api/system/2fa/disable', () => { Object.assign(tf, { enabled: false, recovery_left: 0 }); return ok(); }],
+    ['GET', '/api/devices/', () => { if (joins && !--joins) devices.push({ id: 'demo-' + Date.now(), name: 'Новый телефон', kind: 'phone', created_at: ago(0), last_seen_at: ago(0), last_ip: '192.0.2.9', current: false }); return { domain: set.panel_domain, devices }; }],
+    ['POST', '/api/devices/code', b => { if (!b.password) return [400, { error: 'Неверный пароль' }]; joins = 4; return { code: 'K7F2-9QXM-4TRD', text: set.panel_domain + '#K7F2-9QXM-4TRD', expires_in: 120 }; }],
+    ['DELETE', '/api/devices/(.+)', (b, id) => { drop(devices, id); return ok(); }],
     ['GET', '/api/system/logs/.*', () => ({ log: LOG })],
     ['GET', '/api/system/audit-logs', (b, q) => { const a = audit.filter(e => e.action.startsWith(q.get('action') || '') && (!q.get('user') || e.username === q.get('user'))), o = +q.get('offset') || 0; return { total: a.length, entries: a.slice(o, o + 8) }; }],
     ['POST', '/api/backup/import', () => ok({ created_inbounds: 1, skipped_inbounds: 3, created_clients: 2, skipped_clients: 0, created_exits: 0, created_rules: 0, errors: ['inbound \'x\' пропущен: порт занят'], apply_ids: { xray: 'demo' } })],

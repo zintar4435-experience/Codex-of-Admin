@@ -1,10 +1,11 @@
 """Auth blueprint — login/logout."""
 from datetime import datetime, timedelta, timezone
 
-from flask import Blueprint, request, jsonify, redirect, url_for, render_template, flash
+from flask import Blueprint, request, jsonify, redirect, session, url_for, render_template, flash
 from flask_login import login_user, logout_user, login_required, current_user
 from app.models import db, AuditLog, User
 from app.core.audit import log_action
+from app.core.devices import SESSION_KEY
 from app import limiter
 
 bp = Blueprint("auth", __name__)
@@ -82,6 +83,7 @@ def login():
             flash("Неверный код двухфакторной аутентификации", "danger")
             return redirect(url_for("auth.login_page"))
 
+    session.pop(SESSION_KEY, None)      # вход паролем, а не из мастер-приложения
     login_user(user)
     log_action("auth.login", username=user.username)
     if request.is_json:
@@ -135,5 +137,6 @@ def logout():
     # Запоминаем юзера ДО logout — после logout_user current_user уже anonymous.
     uname = current_user.username
     logout_user()
+    session.pop(SESSION_KEY, None)
     log_action("auth.logout", username=uname)
     return redirect(url_for("auth.login_page"))

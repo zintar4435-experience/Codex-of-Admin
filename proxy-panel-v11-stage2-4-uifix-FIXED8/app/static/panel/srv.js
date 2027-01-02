@@ -3,7 +3,7 @@
 'use strict';
 (() => {
   const { D, ui, esc, api, bytes } = P;
-  Object.assign(P.SRC, { tf: '/api/system/2fa/status' });
+  Object.assign(P.SRC, { tf: '/api/system/2fa/status', dev: '/api/devices/' });
   const here = tab => P.st.sec === 'srv' && P.st.tab === tab;
   const box = h => `<div class="tools" style="margin-top:14px">${h}</div>`;
   const row = (l, sub, end, cls) => `<div class="rw"><span class="nm">${l}${sub ? `<small${cls ? ` class="${cls}"` : ''}>${sub}</small>` : ''}</span>${end || ''}</div>`;
@@ -131,8 +131,41 @@
     } else {
       h += ui.ev('', 'Выключен', 'Включите, и чужой человек не войдёт, даже узнав пароль', ui.alt('Включить', 'tf', 'Готовлю|'));
     }
-    return h + '<h3>Выход</h3><div class="bt">' + ui.alt('Выйти из панели', 'out') + '</div>';
+    return h + appView(st) + (P.inApp() ? '' : '<h3>Выход</h3><div class="bt">' + ui.alt('Выйти из панели', 'out') + '</div>');
   }
+
+  // ── Приложения с доступом ─────────────────────────────────────
+  function appView(st) {
+    const V = D.dev, c = st.f._dc;
+    let h = '<h3>Приложения с доступом</h3>' + (V.devices.map(d => ui.ev('', esc(d.name),
+      `${d.kind === 'pc' ? 'Компьютер' : 'Телефон'}, подключено ${P.day(d.created_at)}, ${d.last_seen_at ? 'последний раз ' + P.when(d.last_seen_at) : 'ещё не заходило'}`,
+      ui.bad('Отключить', 'doff:' + d.id, 'Точно отключить?', 'Отключаю|'))).join('')
+      || ui.nt('Пока ни одного. Мастер-приложение управляет сервером с телефона или компьютера, пароль ему не нужен.'));
+    if (V.devices.length) h += '<span class="hlp">Смена пароля их не отключает: у каждого устройства свой ключ.</span>';
+    if (c) {
+      const q = ui.qr(c.text);
+      return h + `<div class="qr" style="margin-top:14px">${q ? `<div>${q}</div>` : ''}<div>${ui.nt('<b>На телефоне</b> откройте приложение и наведите камеру на этот рисунок.')}${ui.nt('<b>На компьютере</b> скопируйте код и вставьте в приложение.')}</div></div>`
+        + '<div>' + ui.code(c.text) + ui.alt('Скопировать код', 'copyval:dc', 'Копирую|Скопировано', { style: 'margin-top:8px' }) + '</div>'
+        + ui.nt('Код действует 2 минуты и подходит одному устройству. Никому его не отправляйте.')
+        + '<div class="bt">' + ui.alt('Скрыть код', 'dhide') + '</div>';
+    }
+    if (!V.domain) return h + ui.nt('Чтобы подключить приложение, нужен домен. Его вписывают на вкладке «Настройки».');
+    return h + ui.fold('dev', 'Подключить приложение', () => '<div class="two"><div>' + ui.inp('dp', 'Ваш пароль от панели', { type: 'password' })
+      + '</div><div></div></div><span class="hlp">Приложение получит полный доступ, поэтому пароль нужен ещё раз.</span>' + box(ui.big('Показать код', 'dcode', 'Готовлю|')));
+  }
+  // Пока код на экране, ждём, что им воспользуются.
+  setInterval(async () => {
+    const f = P.st.f, c = f._dc;
+    if (!c || !here('sec') || document.hidden) return;
+    await P.load('dev');
+    if (f._dc !== c) return;
+    const d = D.dev.devices.find(x => !c.had.includes(x.id));
+    if (d) P.say(`Подключено: ${d.name}`);
+    else if (Date.now() > c.till) P.say('Код устарел. Если не успели, покажите новый.', 'warn');
+    else return;
+    delete f._dc;
+    if (here('sec')) P.render();
+  }, 3000);
 
   // ── Журналы ───────────────────────────────────────────────────
   const log = { k: '', n: 0, t: null, err: '' };
@@ -183,6 +216,7 @@
     'split.create': ['Создан список сайтов', 'y'], 'split.update': ['Изменён список сайтов'], 'split.delete': ['Удалён список сайтов', 'r'], 'split.refresh': ['Обновлён список сайтов'],
     'service.restart': ['Перезапуск', 'o'], 'xray.update': ['Обновление Xray', 'o'],
     'settings.update': ['Изменены настройки', 'o'], 'settings.skip_domain': ['Настройка домена отложена', 'o'],
+    'device.add': ['Подключено приложение', 'y'], 'device.delete': ['Отключено приложение', 'r'], 'device.code': ['Код для нового приложения', 'o'],
     'password.change': ['Смена пароля', 'o'], 'backup.export': ['Сохранена копия', 'o'], 'backup.import': ['Загружена копия', 'o'],
   };
   const TOGGLE = { 'inbound.toggle': ['Включено подключение', 'Выключено подключение'], 'client.toggle': ['Открыт доступ', 'Закрыт доступ'] };
@@ -191,7 +225,7 @@
     xray_api_port: 'порт подсчёта трафика', xray_dns: 'DNS', xray_dns_query_strategy: 'адреса DNS', xray_access_log: 'запись посещений',
   };
   const KINDS = [['', 'Все действия'], ['auth.', 'Входы'], ['client.', 'Люди'], ['inbound.', 'Подключения'], ['relay.', 'Промежуточные'], ['exit', 'Выход: серверы и группы'], ['outbound.', 'Выход: прокси'],
-    ['rule.', 'Свои правила'], ['security.', 'Готовые правила'], ['split.', 'Списки сайтов'], ['settings.', 'Настройки'], ['service.', 'Перезапуски'], ['xray.', 'Обновления Xray'], ['password.', 'Пароль'], ['backup.', 'Копии']];
+    ['rule.', 'Свои правила'], ['security.', 'Готовые правила'], ['split.', 'Списки сайтов'], ['settings.', 'Настройки'], ['service.', 'Перезапуски'], ['xray.', 'Обновления Xray'], ['password.', 'Пароль'], ['device.', 'Приложения'], ['backup.', 'Копии']];
   const WHY = { bad_current: 'неверный текущий пароль', bad_credentials: 'неверный логин или пароль', bad_2fa: 'неверный код', timeout: 'не дождались загрузки' };
 
   const aud = { k: null, rows: [], total: 0, err: '' };
@@ -221,6 +255,7 @@
     if (d.ok === false) { l += ', не вышло'; c = 'r'; }
     const x = [];
     if (e.username) x.push(esc(e.username)); else x.push('сама панель');
+    if (d.device) x.push('с устройства «' + esc(d.device) + '»');
     if (e.ip) x.push(esc(e.ip));
     if (d.inbound_tag) x.push('подключение ' + esc(d.inbound_tag));
     if (d.protocol) x.push(esc(d.protocol) + (d.port ? ', порт ' + esc(d.port) : ''));
@@ -244,7 +279,7 @@
 
   // ── Раздел ────────────────────────────────────────────────────
   const VIEW = { st: stateView, set: setView, xr: xrView, sec: secView, log: logView, act: actView };
-  const NEED = { st: ['status'], set: ['set'], xr: ['set'], sec: ['tf'], log: ['set'], act: [] };
+  const NEED = { st: ['status'], set: ['set'], xr: ['set'], sec: ['tf', 'dev'], log: ['set'], act: [] };
   let later;
   P.sec('srv', {
     title: 'Сервер',
@@ -354,6 +389,21 @@
         await P.load('tf');
         P.go({}, false);
         P.say('Вход по коду отключён');
+      },
+
+      async dcode() {
+        const f = P.st.f, password = P.val('dp', '');
+        if (!password) throw new Error('Впишите пароль, с которым входите в панель');
+        const r = await api('POST', '/api/devices/code', { password });
+        f._dc = { text: r.text, had: D.dev.devices.map(d => d.id), till: Date.now() + r.expires_in * 1000 };
+        delete f.dp;
+        delete f._dev;
+        P.render();
+      },
+      dhide() { delete P.st.f._dc; P.render(); },
+      async doff([id]) {
+        await api('DELETE', '/api/devices/' + id);
+        await P.fresh('dev');
       },
 
       pull: () => pullLog(),

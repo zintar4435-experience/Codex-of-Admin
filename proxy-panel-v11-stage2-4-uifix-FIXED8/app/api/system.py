@@ -16,6 +16,7 @@ from app import limiter
 from app.core.xray import apply_xray_config, XRAY_CONFIG_PATH, XRAY_BINARY
 from app.core.caddy import apply_caddy_config, get_caddy_status
 from app.core.audit import log_action
+from app.core.devices import CODE_SETTING, SESSION_KEY
 from app.core.input_validators import (
     validate_port, validate_domain, validate_email, validate_enum,
     validate_dns_server,
@@ -307,6 +308,9 @@ def onboarding_handoff():
 
     Без этого механизма редирект на новый домен высадит юзера на форму
     логина (кросс-хост куки)."""
+    # Иначе отключённое устройство осталось бы внутри с обычным входом.
+    if session.get(SESSION_KEY):
+        return jsonify({"error": "Из приложения это недоступно"}), 403
     token = make_handoff_token(current_user.id)
     return jsonify({"token": token})
 
@@ -435,6 +439,11 @@ def twofa_setup():
     from app.core import totp
     if current_user.totp_enabled:
         return jsonify({"error": "2FA уже включена. Сначала отключите её."}), 400
+    # Чужой человек с вашим телефоном закрыл бы вам вход в саму панель.
+    if session.get(SESSION_KEY):
+        password = (request.get_json(silent=True) or {}).get("password")
+        if not current_user.check_password(str(password or "")):
+            return jsonify({"error": "Неверный пароль"}), 400
     secret = totp.generate_secret()
     current_user.totp_secret = secret
     db.session.commit()
@@ -686,18 +695,26 @@ def _refresh_status_async():
     threading.Thread(target=_work, name="status-refresh", daemon=True).start()
 
 
+def fresh_status() -> dict:
+    """Состояние не старше _STATUS_TTL, даже если его придётся подождать.
+
+    Странице панели хватает прошлого ответа: она спрашивает каждые 15 секунд.
+    Приложение спрашивает раз в минуту и реже и узнавало бы о поломке с
+    опозданием на целый опрос."""
+    if _status_cache["data"] is None or time.time() - _status_cache["ts"] >= _STATUS_TTL:
+        _status_cache["data"] = _collect_status()
+        _status_cache["ts"] = time.time()
+    return _status_cache["data"]
+
+
 @bp.get("/status")
 @login_required
 def status():
-    now = time.time()
-    if _status_cache["data"] is not None:
-        if now - _status_cache["ts"] >= _STATUS_TTL:
-            _refresh_status_async()
-        return jsonify(_status_cache["data"])
-    # Первый запрос после старта воркера — собираем синхронно.
-    data = _collect_status()
-    _status_cache["data"] = data
-    _status_cache["ts"] = now
+    data = _status_cache["data"]
+    if data is None:                 # первый запрос после старта воркера
+        return jsonify(fresh_status())
+    if time.time() - _status_cache["ts"] >= _STATUS_TTL:
+        _refresh_status_async()
     return jsonify(data)
 
 
@@ -802,7 +819,7 @@ def caddy_logs():
 @bp.post("/restart/xray")
 @login_required
 def restart_xray():
-    ok, msg = apply_xray_config()
+    ok, msg = apply_xray_config(force=True)
     log_action("service.restart", target_type="service", target_name="xray",
                details={"ok": ok, "message": msg})
     return jsonify({"ok": ok, "message": msg})
@@ -971,7 +988,7 @@ def get_settings():
     rows = Setting.query.all()
     # Не отдаём внутренние ключи: одноразовые handoff-токены (auth-bypass)
     # и миграционные маркеры не должны попадать в API-ответ.
-    _hidden = ("handoff:", "migration_", "totp_last:")
+    _hidden = ("handoff:", "migration_", "totp_last:", CODE_SETTING)
     return jsonify({r.key: r.value for r in rows
                     if not r.key.startswith(_hidden)})
 
@@ -1030,9 +1047,12 @@ def change_password():
     # поэтому сразу перевыпускаем его сессию с новым отпечатком. Все ОСТАЛЬНЫЕ
     # копии cookie при этом остаются недействительными.
     user = current_user._get_current_object()
+    device = session.get(SESSION_KEY)
     logout_user()
     session.clear()
     login_user(user, remember=False)
+    if device:
+        session[SESSION_KEY] = device
     log_action("password.change", target_type="user",
                target_name=user.username,
                details={"ok": True})
@@ -1099,6 +1119,10 @@ def traffic_history():
 @bp.get("/alerts")
 @login_required
 def alerts():
+    return jsonify(collect_alerts())
+
+
+def collect_alerts() -> dict:
     """Возвращает клиентов, требующих внимания админа:
       - срок жизни истекает в ближайшие 7 дней
       - использовано ≥ 90% любого лимита трафика (up или down)
@@ -1148,10 +1172,10 @@ def alerts():
     expiring.sort(key=lambda x: x["hours_left"])
     near_lim.sort(key=lambda x: -x["pct"])
 
-    return jsonify({
+    return {
         "expiring_soon": expiring,
         "near_limit":    near_lim,
-    })
+    }
 
 
 # ---------------------------------------------------------------------------

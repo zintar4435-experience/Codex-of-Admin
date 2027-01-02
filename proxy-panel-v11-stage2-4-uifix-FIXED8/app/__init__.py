@@ -5,7 +5,7 @@ import os
 import hmac
 import secrets
 from datetime import timedelta
-from flask import Flask, has_request_context, request, jsonify, session
+from flask import Flask, g, has_request_context, request, jsonify, session
 from flask.sessions import SecureCookieSessionInterface
 from flask_login import LoginManager
 from flask_limiter import Limiter
@@ -14,7 +14,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 import sqlite3
 
-from app.models import db, User
+from app.models import db, AppDevice, User
 
 limiter = Limiter(get_remote_address, default_limits=[])
 
@@ -103,6 +103,8 @@ def create_app(config_overrides: dict = None) -> Flask:
     db.init_app(app)
     limiter.init_app(app)
 
+    from app.core.devices import SESSION_KEY
+
     login_manager = LoginManager(app)
     login_manager.login_view = "auth.login"
     login_manager.login_message = "Требуется авторизация"
@@ -133,6 +135,13 @@ def create_app(config_overrides: dict = None) -> Flask:
         # compare_digest — как и везде в проекте при сравнении секретов.
         if not hmac.compare_digest(fingerprint, expected):
             return None
+        # Вход из мастер-приложения действует, пока устройство не отключили.
+        device_id = session.get(SESSION_KEY)
+        if device_id:
+            device = db.session.get(AppDevice, device_id)
+            if device is None or device.user_id != user.id:
+                return None
+            g.app_device = device.name          # для журнала действий
         return user
 
     # --- CSRF protection (правка #7) ---
@@ -165,6 +174,9 @@ def create_app(config_overrides: dict = None) -> Flask:
         "/api/system/enable-https",
         "/api/system/onboarding-handoff",
         "/api/system/restart-self",
+        # Мастер-приложение: своей сессии ещё нет, вместо неё подпись ключом.
+        "/api/app/pair",
+        "/api/app/login",
     }
     _CSRF_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -233,6 +245,7 @@ def create_app(config_overrides: dict = None) -> Flask:
     from app.api.subscription import bp as subscription_bp
     from app.api.backup import bp as backup_bp
     from app.api.relays import bp as relays_bp, agent_bp as relay_agent_bp
+    from app.api.devices import bp as devices_bp, app_bp as master_app_bp
     from app.views import bp as views_bp
 
     app.register_blueprint(auth_bp, url_prefix="/auth")
@@ -250,6 +263,8 @@ def create_app(config_overrides: dict = None) -> Flask:
     app.register_blueprint(subscription_bp, url_prefix="/sub")
     app.register_blueprint(relays_bp, url_prefix="/api/relays")
     app.register_blueprint(relay_agent_bp, url_prefix="/relay-agent")
+    app.register_blueprint(devices_bp, url_prefix="/api/devices")
+    app.register_blueprint(master_app_bp, url_prefix="/api/app")
     app.register_blueprint(views_bp)
 
     # --- DB init ---
@@ -541,6 +556,13 @@ def _ensure_schema():
             ):
                 if col not in existing:
                     conn.execute(text(f"ALTER TABLE relays ADD COLUMN {col} {ddl}"))
+
+    # --- app_devices: метка наблюдателя (2027-01-01) ---
+    if "app_devices" in inspector.get_table_names():
+        existing = {c["name"] for c in inspector.get_columns("app_devices")}
+        if "watch" not in existing:
+            with db.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE app_devices ADD COLUMN watch VARCHAR(64)"))
 
     # --- traffic_stats: индексы (2026-12-31) ---
     # create_all() не добавляет их в уже существующую таблицу. Без них удаление

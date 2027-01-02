@@ -632,6 +632,41 @@ class Setting(db.Model):
 
 
 # ---------------------------------------------------------------------------
+# Устройства мастер-приложения
+# ---------------------------------------------------------------------------
+
+class AppDevice(db.Model):
+    """Телефон или компьютер, которому открыт доступ к панели. Секретная
+    половина ключа живёт только на нём (см. app/core/devices.py)."""
+    __tablename__ = "app_devices"
+
+    id           = db.Column(db.String(32), primary_key=True)
+    user_id      = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    name         = db.Column(db.String(40), nullable=False)
+    kind         = db.Column(db.String(8),  nullable=False)     # phone | pc
+    public_key   = db.Column(db.Text,       nullable=False)
+    # Отпечаток метки наблюдателя: по ней виден только /api/app/summary.
+    watch        = db.Column(db.String(64), nullable=True)
+    # Время последнего принятого запроса на вход: старые не повторить.
+    nonce_ms     = db.Column(db.BigInteger, default=0, nullable=False)
+    created_at   = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    last_seen_at = db.Column(db.DateTime, nullable=True)
+    last_ip      = db.Column(db.String(45), nullable=True)
+
+    def to_dict(self) -> dict:
+        def iso(ts):
+            return ts.replace(tzinfo=timezone.utc).isoformat() if ts else None
+        return {
+            "id":           self.id,
+            "name":         self.name,
+            "kind":         self.kind,
+            "created_at":   iso(self.created_at),
+            "last_seen_at": iso(self.last_seen_at),
+            "last_ip":      self.last_ip,
+        }
+
+
+# ---------------------------------------------------------------------------
 # Audit log (этап 4)
 # ---------------------------------------------------------------------------
 

@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/static/panel/panel.css?v={{ asset_v }}">
 </head>
 <body>
-  <div class="st" id="st">
+  <div class="st{% if start.app %} app{% endif %}" id="st">
     <div class="fl"></div>
     <span class="brand">Codex of Admin</span>
     <button type="button" class="out" data-a="out">Выйти</button>

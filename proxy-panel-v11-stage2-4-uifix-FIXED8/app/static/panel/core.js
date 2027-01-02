@@ -591,7 +591,11 @@ window.P = (function () {
       pan.animate([{ clipPath: poly(x, y, r.width * .57) }, { clipPath: poly(x, y, Math.hypot(innerWidth, innerHeight) * 1.2) }], { duration: 480, easing: 'cubic-bezier(.5,0,.3,1)' });
     } else pan.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], { duration: 500, easing: 'cubic-bezier(.4,0,.1,1)' });
   }
+  /** Раздел открыт внутри мастер-приложения (см. _app в app/views.py). */
+  const inApp = () => !!(CFG.start && CFG.start.app);
   function shut(quiet) {
+    // Приложение ловит этот переход и само закрывает раздел.
+    if (inApp()) { location.href = PATH['']; return; }
     const id = st.sec;
     st = blank();
     if (!quiet) keep(true);
@@ -758,7 +762,7 @@ window.P = (function () {
 
   return {
     CFG, $, $$, D, ERR, SRC, ui, esc, plu, num, bytes, day, when, mins, span, wait, say, fail, api, applied, load, fresh,
-    copy, sec, open, shut, go, render, redraw, home, flip, val, hex, start, qualityText, serverIp, troubles, sideIn, ON,
+    copy, sec, open, shut, inApp, go, render, redraw, home, flip, val, hex, start, qualityText, serverIp, troubles, sideIn, ON,
     dt, conKind, conName, isReal, isBehind,
     get st() { return st; },
     get phone() { return phone; },

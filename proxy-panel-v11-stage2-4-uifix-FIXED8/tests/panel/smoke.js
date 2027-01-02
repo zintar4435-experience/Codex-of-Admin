@@ -47,7 +47,8 @@ put('history', { state: null, pushState(s) { this.state = s; }, replaceState(s) 
 put('localStorage', { getItem: () => null, setItem() {} });
 put('innerWidth', 1240);
 put('innerHeight', 700);
-put('setInterval', () => 0);
+const ticks = [];                                // то, что панель делает по часам
+put('setInterval', f => { ticks.push(f); return 0; });
 put('setTimeout', f => later(f, 0));             // ждать по-настоящему незачем
 if (!G.crypto) put('crypto', require('crypto').webcrypto);
 
@@ -240,6 +241,16 @@ const settle = () => new Promise(r => later(r, 25));
   look('код включён');
   P.open('srv', { tab: 'sec', f: { p1: 'старый-пароль', p2: 'новый-пароль-1', p3: 'новый-пароль-1' } });
   await press('srv', 'pw');
+  P.open('srv', { tab: 'sec', f: { _dev: true, dp: 'пароль' } });
+  await settle();
+  look('спрашивает пароль');
+  await press('srv', 'dcode');
+  if (!/panel\.example\.com#K7F2-9QXM-4TRD/.test(look('код для приложения'))) fault('код не показан');
+  for (let i = 0; i < 6 && P.st.f._dc; i++) for (const f of ticks) await f();
+  if (P.st.f._dc) fault('приложение подключилось, а код всё ещё на экране');
+  if (!/Новый телефон/.test(look('приложение подключено'))) fault('нового устройства нет в списке');
+  await press('srv', 'doff', ['demo-phone']);
+  if (D.dev.devices.some(d => d.id === 'demo-phone')) fault('устройство не отключилось');
   for (const tab of ['log', 'act']) {
     P.open('srv', { tab });
     await settle();
@@ -249,6 +260,16 @@ const settle = () => new Promise(r => later(r, 25));
   }
   await press('srv', 'more');
   look('действия, ещё');
+
+  // ── Раздел внутри мастер-приложения ───────────────────────────
+  P.open('srv', { tab: 'sec' });
+  await settle();
+  if (!/data-a="out"/.test(look('вход, обычная панель'))) fault('нет кнопки «Выйти»');
+  G.PANEL.start.app = true;
+  if (/data-a="out"/.test(look('вход, внутри приложения'))) fault('внутри приложения выходить некуда');
+  P.shut();
+  if (location.href !== '/dashboard') fault('раздел не закрылся: ' + location.href);
+  G.PANEL.start.app = false;
 
   // ── Сервер замолчал: кнопка не должна крутиться вечно ─────────
   where = 'сервер молчит';

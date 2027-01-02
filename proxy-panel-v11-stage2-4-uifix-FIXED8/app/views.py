@@ -5,16 +5,21 @@ static/panel. У каждого раздела свой адрес: здесь �
 «какой раздел открыть». Прежние адреса страниц работают, чтобы не ломать
 закладки.
 """
-from flask import Blueprint, render_template, redirect, url_for, request
+from flask import Blueprint, render_template, redirect, session, url_for, request
 from flask_login import login_required
+from app.core.devices import SESSION_KEY
 from app.models import Setting
 
 bp = Blueprint("views", __name__)
 
 
 def _app(sec: str = "", tab: str = "", flt: int | None = None):
-    """Страница панели, открытая на разделе sec (пусто — главный экран)."""
-    return render_template("app.html", start={"sec": sec, "tab": tab, "flt": flt})
+    """Страница панели, открытая на разделе sec (пусто — главный экран).
+
+    app — раздел открыт внутри мастер-приложения: главный экран рисует оно
+    само, поэтому здесь остаётся один раздел на всё окно."""
+    inside = bool(sec and session.get(SESSION_KEY))
+    return render_template("app.html", start={"sec": sec, "tab": tab, "flt": flt, "app": inside})
 
 
 @bp.get("/")

@@ -25,7 +25,7 @@ Audit log helper.
 import json
 import logging
 
-from flask import has_request_context, request
+from flask import g, has_request_context, request
 from flask_login import current_user
 
 from app.models import db, AuditLog
@@ -57,6 +57,9 @@ def log_action(
         ip = None
         if has_request_context():
             ip = request.remote_addr
+            device = g.get("app_device")      # действие из мастер-приложения
+            if device:
+                details = {**(details or {}), "device": device}
 
         # target_name укорачиваем — длинные ссылки vless:// сюда лезть не должны,
         # но защитимся от случайностей.

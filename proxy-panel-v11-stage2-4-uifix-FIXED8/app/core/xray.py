@@ -785,9 +785,10 @@ def generate_xray_config() -> dict:
     return config
 
 
-def write_xray_config() -> str:
+def write_xray_config(config: dict | None = None) -> str:
     """Write config to disk atomically and return path."""
-    config = generate_xray_config()
+    if config is None:
+        config = generate_xray_config()
 
     # Валидация ДО записи на диск: гоняем сгенерированный конфиг через
     # `xray run -test`. Если xray его не примет — рабочий
@@ -872,7 +873,29 @@ def reload_xray() -> tuple[bool, str]:
         return False, str(e)
 
 
-def apply_xray_config() -> tuple[bool, str]:
+def _xray_already_runs(config: dict) -> bool:
+    """True, если Xray прямо сейчас работает ровно с этими настройками.
+
+    Сверяем и рабочий файл, и last-good: первый мог быть записан, но не
+    запущен (панель остановили между записью и перезапуском). Любое сомнение —
+    False, тогда всё идёт обычным путём, с перезапуском.
+    """
+    wanted = json.loads(json.dumps(config))
+    try:
+        for path in (XRAY_CONFIG_PATH, XRAY_CONFIG_PATH + ".last-good"):
+            with open(path) as f:
+                if json.load(f) != wanted:
+                    return False
+        state = subprocess.run(
+            ["systemctl", "is-active", "xray"],
+            capture_output=True, text=True, timeout=5,
+        )
+        return state.stdout.strip() == "active"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def apply_xray_config(force: bool = False) -> tuple[bool, str]:
     """Write config + reload xray, с откатом к последнему рабочему конфигу.
 
     Правка #8. `write_xray_config()` проверяет конфиг через `xray run -test`,
@@ -884,10 +907,17 @@ def apply_xray_config() -> tuple[bool, str]:
     Поэтому: храним рядом config.json.last-good — копию конфига, который
     ТОЧНО успешно запускался. При неудачном рестарте восстанавливаем его и
     перезапускаем, чтобы вернуть Xray в рабочее состояние.
+
+    Перезапуск рвёт связь сразу у всех, поэтому без изменений в настройках его
+    нет: срок человека, примечание, отключение на NaiveProxy Xray не касаются.
+    force=True — перезапустить всё равно (кнопка «Перезапустить Xray»).
     """
     last_good = XRAY_CONFIG_PATH + ".last-good"
     try:
-        write_xray_config()
+        config = generate_xray_config()
+        if not force and _xray_already_runs(config):
+            return True, "Настройки Xray не изменились"
+        write_xray_config(config)
     except Exception as e:
         return False, str(e)
 
