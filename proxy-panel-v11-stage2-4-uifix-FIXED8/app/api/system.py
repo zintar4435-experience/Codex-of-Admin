@@ -1139,7 +1139,10 @@ def collect_alerts() -> dict:
     expiring = []
     near_lim = []
 
-    for c in Client.query.filter_by(enabled=True).all():
+    for rows in Client.people(Client.query.order_by(Client.id)):
+        if not any(r.enabled for r in rows):
+            continue
+        c = rows[0]        # срок и лимит у всех подключений человека общие
         # ── Скоро истечёт ──
         if c.expire_at:
             ea = c.expire_at if c.expire_at.tzinfo else c.expire_at.replace(tzinfo=timezone.utc)
@@ -1156,8 +1159,10 @@ def collect_alerts() -> dict:
         # ── У лимита трафика ──
         # Берём максимум из uplink/downlink-загрузок, чтобы триггериться
         # даже когда один из лимитов 0 (= безлимитен), а другой — у предела.
-        pct_up   = (c.traffic_used_up   / c.traffic_limit_up   * 100) if c.traffic_limit_up   else 0
-        pct_down = (c.traffic_used_down / c.traffic_limit_down * 100) if c.traffic_limit_down else 0
+        up   = sum(r.traffic_used_up   or 0 for r in rows)
+        down = sum(r.traffic_used_down or 0 for r in rows)
+        pct_up   = (up   / c.traffic_limit_up   * 100) if c.traffic_limit_up   else 0
+        pct_down = (down / c.traffic_limit_down * 100) if c.traffic_limit_down else 0
         pct = max(pct_up, pct_down)
         if 90 <= pct < 100:   # 100%+ это уже is_over_limit, отдельная категория
             near_lim.append({

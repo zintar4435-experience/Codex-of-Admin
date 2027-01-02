@@ -192,6 +192,21 @@ window.P = (function () {
     return ib.port && !same.some(i => i.port === ib.port) ? `${n}, порт ${ib.port}` : `${n}, ${ib.engine === 'naive' && ib.domain || ib.tag}`;
   }
 
+  /** Люди. Записи с одной ссылкой подписки — один человек с несколькими
+   *  подключениями (rows): доступ, срок и лимит общие, трафик складывается. */
+  function people() {
+    const all = new Map(), sum = (a, k) => a.reduce((n, c) => n + (c[k] || 0), 0);
+    for (const c of D.cl || []) {
+      const k = c.share_token || c.id;
+      if (all.has(k)) all.get(k).push(c); else all.set(k, [c]);
+    }
+    return [...all.values()].map(rows => Object.assign({}, rows[0], {
+      rows, enabled: rows.some(c => c.enabled), traffic_used_up: sum(rows, 'traffic_used_up'), traffic_used_down: sum(rows, 'traffic_used_down'),
+    }));
+  }
+  /** Чем человек подключается: одно или два названия, дальше числом. */
+  const conNames = c => c.rows.length > 2 ? plu(c.rows.length, 'подключение', 'подключения', 'подключений') : c.rows.map(r => conName(r.inbound_id)).join(', ');
+
   // ── Копирование ───────────────────────────────────────────────
   // navigator.clipboard есть только на https и localhost. При первой
   // настройке панель открыта по http://IP:5000 — там нужен старый способ.
@@ -763,7 +778,7 @@ window.P = (function () {
   return {
     CFG, $, $$, D, ERR, SRC, ui, esc, plu, num, bytes, day, when, mins, span, wait, say, fail, api, applied, load, fresh,
     copy, sec, open, shut, inApp, go, render, redraw, home, flip, val, hex, start, qualityText, serverIp, troubles, sideIn, ON,
-    dt, conKind, conName, isReal, isBehind,
+    dt, conKind, conName, conNames, people, isReal, isBehind,
     get st() { return st; },
     get phone() { return phone; },
   };

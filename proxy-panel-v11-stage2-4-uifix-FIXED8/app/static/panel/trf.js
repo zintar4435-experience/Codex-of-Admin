@@ -40,11 +40,11 @@
   }
 
   // ── По людям ──────────────────────────────────────────────────
-  const rank = () => (D.cl || []).filter(c => used(c) > 0).sort((a, b) => used(b) - used(a));
+  const rank = () => P.people().filter(c => used(c) > 0).sort((a, b) => used(b) - used(a));
   function who() {
-    const a = rank(), m = a.length ? used(a[0]) : 1, none = (D.cl || []).length - a.length;
+    const a = rank(), m = a.length ? used(a[0]) : 1, none = P.people().length - a.length;
     if (!a.length) return ui.nt('Пока никто ничего не скачал.');
-    return a.map(c => `<div class="rw"><button type="button" class="nm" data-a="to:ppl::${c.id}">${esc(c.name)}<small>${esc(P.conName(c.inbound_id))}</small></button>`
+    return a.map(c => `<div class="rw"><button type="button" class="nm" data-a="to:ppl::${c.id}">${esc(c.name)}<small>${esc(P.conNames(c))}</small></button>`
       + `<em class="w3 x">${ui.bar(used(c) / m * 100)}</em><em class="w1 rt">${bytes(used(c))}</em></div>`).join('')
       + ui.nt('Считается с последнего обнуления.' + (none ? ` Ещё ${P.plu(none, 'человек', 'человека', 'человек')} без трафика.` : ''));
   }

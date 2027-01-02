@@ -18,11 +18,12 @@
     ['Аня', 1, 41.2, 2.1, 0, null], ['Марат', 1, 88.4, 6.3, 100, 45], ['Оля', 2, 12.7, .9, 0, 5], ['Дядя Витя', 1, 3.1, .2, 50, null], ['Лена, работа', 3, 57.9, 4.4, 0, 120],
     ['Тимур', 2, 103, 9.8, 100, 30], ['Ноутбук', 1, 21.5, 7.7, 0, null], ['Гость', 4, 0, 0, 0, -2],
     ['<img src=x onerror=alert(1)>', 3, 0, 0, 0, null],       // чужое имя с разметкой: должно остаться просто текстом
+    ['Марат', 2, 5.5, .4, 100, 45, 1],       // второе подключение того же Марата: ссылка одна
   ];
-  const cl = who.map(([name, ib, down, up, lim, days], i) => ({
+  const cl = who.map(([name, ib, down, up, lim, days, same], i) => ({
     id: i + 1, inbound_id: ib, name, uuid: `00000000-0000-4000-8000-00000000000${i}`, username: 'user' + i, email: `user${i}@panel.local`, password: 'demo', flow: ib === 1 ? 'xtls-rprx-vision' : null, has_ssh_key: false,
     expire_at: days === null ? null : ahead(days).slice(0, 19), traffic_limit_up: 0, traffic_limit_down: lim * GB, traffic_used_up: Math.round(up * GB), traffic_used_down: Math.round(down * GB),
-    share_token: 'demo-token-' + i, is_expired: days !== null && days < 0, is_over_limit: lim > 0 && down >= lim, is_active: true, enabled: i !== 3, created_at: ago(70000 - i * 5000),
+    share_token: 'demo-token-' + (same === undefined ? i : same), is_expired: days !== null && days < 0, is_over_limit: lim > 0 && down >= lim, is_active: true, enabled: i !== 3, created_at: ago(70000 - i * 5000),
     link: ib === 4 ? null : `vless://00000000-0000-4000-8000-00000000000${i}@203.0.113.10:2083?security=reality&sni=www.samsung.com#${encodeURIComponent(name)}`,
   }));
   const hist = Array.from({ length: 25 }, (_, i) => {
@@ -73,7 +74,16 @@
   const byId = (a, id) => a.find(x => String(x.id) === String(id));
   const drop = (a, id) => { const i = a.findIndex(x => String(x.id) === String(id)); if (i >= 0) a.splice(i, 1); };
   const ok = x => [200, Object.assign({ ok: true, apply_id: 'demo' }, x)];
+  const mates = id => { const t = (byId(cl, id) || {}).share_token; return cl.filter(x => x.share_token === t); };      // все подключения человека
   const counted = () => inb.map(i => Object.assign({}, i, { client_count: cl.filter(c => c.inbound_id === i.id).length }));
+  const join = (b, ids) => {        // новый человек в этих подключениях
+    const first = nextId(cl);
+    ids.forEach(i => cl.push(Object.assign({}, cl[0], {
+      id: nextId(cl), inbound_id: i, name: b.name, traffic_used_up: 0, traffic_used_down: 0, traffic_limit_down: b.traffic_limit_down || 0,
+      expire_at: b.expire_days ? ahead(b.expire_days) : null, created_at: ago(0), share_token: 'demo-new-' + first,
+    })));
+    return first;
+  };
   const link = i => ({ id: i.id, tag: i.tag, engine: i.engine, protocol: i.protocol, port: i.port, enabled: i.enabled, can_exit: i.engine === 'xray', exit_tag: i.exit_tag, exit_ru_direct: i.exit_ru_direct, exit_broken: false, region: 'intl' });
 
   // [метод, адрес, ответ]. Скобки в адресе приходят в ответ по порядку.
@@ -87,12 +97,20 @@
     ['DELETE', '/api/inbounds/(\\d+)', (b, id) => { drop(inb, id); cl.slice().forEach(c => { if (String(c.inbound_id) === id) drop(cl, c.id); }); return ok(); }],
 
     ['GET', '/api/clients/', () => cl],
-    ['POST', '/api/clients/inbound/(\\d+)', (b, ib) => { const c = Object.assign({}, cl[0], { id: nextId(cl), inbound_id: +ib, name: b.name, traffic_used_up: 0, traffic_used_down: 0, traffic_limit_down: b.traffic_limit_down || 0, expire_at: b.expire_days ? ahead(b.expire_days) : null, created_at: ago(0), share_token: 'demo-new' }); cl.push(c); return ok({ id: c.id }); }],
-    ['POST', '/api/clients/(\\d+)/toggle', (b, id) => { const c = byId(cl, id); c.enabled = !c.enabled; return ok({ enabled: c.enabled }); }],
-    ['POST', '/api/clients/(\\d+)/reset-traffic', (b, id) => { Object.assign(byId(cl, id), { traffic_used_up: 0, traffic_used_down: 0, is_over_limit: false }); return ok(); }],
-    ['POST', '/api/clients/(\\d+)/rotate-token', (b, id) => { byId(cl, id).share_token = 'demo-' + Date.now(); return ok(); }],
-    ['PUT', '/api/clients/(\\d+)', (b, id) => { const c = byId(cl, id), { expire_days: n, ...rest } = b; Object.assign(c, rest, n ? { expire_at: ahead(n), is_expired: false } : {}); return ok({ id: +id }); }],
-    ['DELETE', '/api/clients/(\\d+)', (b, id) => { drop(cl, id); return ok(); }],
+    ['POST', '/api/clients/inbound/(\\d+)', (b, ib) => ok({ id: join(b, [+ib]) })],
+    ['POST', '/api/clients/person', b => ok({ id: join(b, b.inbound_ids) })],
+    ['POST', '/api/clients/(\\d+)/toggle', (b, id) => { const a = mates(id), on = !a.some(c => c.enabled); a.forEach(c => { c.enabled = on; }); return ok({ enabled: on }); }],
+    ['POST', '/api/clients/(\\d+)/reset-traffic', (b, id) => { mates(id).forEach(c => Object.assign(c, { traffic_used_up: 0, traffic_used_down: 0, is_over_limit: false })); return ok(); }],
+    ['POST', '/api/clients/(\\d+)/rotate-token', (b, id) => { const t = 'demo-' + Date.now(); mates(id).forEach(c => { c.share_token = t; }); return ok(); }],
+    ['PUT', '/api/clients/(\\d+)', (b, id) => {
+      const { expire_days: n, inbound_ids: ids, ...rest } = b, c = Object.assign(byId(cl, id), rest), a = mates(id);
+      a.forEach(x => Object.assign(x, { name: c.name, traffic_limit_up: c.traffic_limit_up, traffic_limit_down: c.traffic_limit_down }, n ? { expire_at: ahead(n), is_expired: false } : {}));
+      if (!ids) return ok({ id: +id });
+      ids.filter(i => !a.some(x => x.inbound_id === i)).forEach(i => cl.push(Object.assign({}, c, { id: nextId(cl), inbound_id: i, traffic_used_up: 0, traffic_used_down: 0 })));
+      a.filter(x => !ids.includes(x.inbound_id)).forEach(x => drop(cl, x.id));
+      return ok({ id: (byId(cl, id) || cl.find(x => x.share_token === c.share_token)).id });
+    }],
+    ['DELETE', '/api/clients/(\\d+)', (b, id) => { mates(id).forEach(c => drop(cl, c.id)); return ok(); }],
 
     ['GET', '/api/system/status', () => ({ panel: { version: 'предпросмотр' }, xray: { name: 'xray', active: DEMO.mood !== 'lost', version: '25.10.15' }, caddy: { name: 'caddy', active: true, api_reachable: true }, system: { platform: 'Linux', load_avg: [.31, .4, .42], disk_total: 40 * GB, disk_used: 16.4 * GB } })],
     ['GET', '/api/system/server-ip', () => ({ detected: '203.0.113.10', configured: set.server_ip })],

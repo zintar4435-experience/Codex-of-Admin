@@ -231,17 +231,29 @@ class Client(db.Model):
     last_seen_down = db.Column(db.BigInteger, default=0)
 
     # Токен для subscription URL: /sub/<share_token>.
-    # Несколько клиентов могут иметь одинаковый share_token — тогда подписка
-    # вернёт все их ссылки одним base64-блобом (удобно, когда один человек
-    # пользуется несколькими inbound'ами).
-    # По умолчанию у каждого клиента свой токен (default=generate_uuid),
-    # объединение делается админом вручную через PUT /api/clients/<id>.
+    # Записи с одинаковым share_token — один человек с несколькими
+    # подключениями: ссылка, срок и лимит у них общие, а ключ и счётчик
+    # трафика у каждой свои (см. person).
     share_token = db.Column(db.String(36), default=generate_uuid, nullable=True, index=True)
 
     enabled = db.Column(db.Boolean, default=True)
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
     inbound = db.relationship("Inbound", back_populates="clients")
+
+    def person(self) -> list["Client"]:
+        """Все подключения этого человека, эта запись в их числе."""
+        if not self.share_token:
+            return [self]
+        return Client.query.filter_by(share_token=self.share_token).order_by(Client.id).all() or [self]
+
+    @staticmethod
+    def people(rows) -> list[list["Client"]]:
+        """Записи, собранные по людям."""
+        found: dict = {}
+        for c in rows:
+            found.setdefault(c.share_token or c.id, []).append(c)
+        return list(found.values())
 
     @property
     def is_expired(self) -> bool:
@@ -254,11 +266,13 @@ class Client(db.Model):
 
     @property
     def is_over_limit(self) -> bool:
-        if self.traffic_limit_up > 0 and self.traffic_used_up >= self.traffic_limit_up:
-            return True
-        if self.traffic_limit_down > 0 and self.traffic_used_down >= self.traffic_limit_down:
-            return True
-        return False
+        # Лимит общий на человека, а счётчик у каждого подключения свой.
+        if not self.traffic_limit_up and not self.traffic_limit_down:
+            return False
+        rows = self.person()
+        up, down = (sum(getattr(r, k) or 0 for r in rows) for k in ("traffic_used_up", "traffic_used_down"))
+        return bool(self.traffic_limit_up and up >= self.traffic_limit_up
+                    or self.traffic_limit_down and down >= self.traffic_limit_down)
 
     @property
     def is_active(self) -> bool:

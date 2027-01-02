@@ -10,8 +10,9 @@ from datetime import datetime, timezone, timedelta
 
 from flask import Blueprint, request, jsonify
 from flask_login import login_required
+from sqlalchemy import func
 
-from app.models import db, Client, Inbound, Setting
+from app.models import db, Client, Inbound, Setting, TrafficStat
 from app.core import server_region
 from app.core.audit import log_action
 from app.core.input_validators import validate_uuid, validate_email
@@ -333,6 +334,202 @@ def _validate_client_flow(inbound: Inbound, flow) -> str | None:
 
 
 # ---------------------------------------------------------------------------
+# Человек и его подключения
+#
+# Человек — это записи Client с одним share_token, по одной на подключение.
+# Ссылка подписки, имя, срок, лимит и доступ у них общие, поэтому действия
+# ниже меняют все записи сразу, какой бы номер из них ни прислали.
+# ---------------------------------------------------------------------------
+
+class _Refused(Exception):
+    """Запрос не выполнен: текст для человека и код ответа."""
+
+    def __init__(self, text: str, code: int = 400):
+        super().__init__(text)
+        self.code = code
+
+
+@bp.errorhandler(_Refused)
+def _refused(e):
+    db.session.rollback()
+    return jsonify({"error": str(e)}), e.code
+
+
+_SHARED = ("name", "share_token", "enabled", "expire_at", "traffic_limit_up", "traffic_limit_down")
+
+
+def _expire_at(data: dict):
+    try:
+        if data.get("expire_days"):
+            return datetime.now(timezone.utc) + timedelta(days=int(data["expire_days"]))
+        if data.get("expire_at"):
+            return datetime.fromisoformat(data["expire_at"])
+    except (ValueError, TypeError, OverflowError):
+        raise _Refused("Неверный формат expire_days/expire_at")
+    return None
+
+
+def _shared(data: dict) -> dict:
+    """Общее для всех подключений нового человека — из запроса."""
+    name = (data.get("name") or "").strip()
+    if not name:
+        raise _Refused("Поле name обязательно")
+    return {
+        "name": name,
+        "share_token": data.get("share_token") or str(uuid_mod.uuid4()),
+        "enabled": data.get("enabled", True),
+        "expire_at": _expire_at(data),
+        "traffic_limit_up": _parse_bytes(data.get("traffic_limit_up", 0)),
+        "traffic_limit_down": _parse_bytes(data.get("traffic_limit_down", 0)),
+    }
+
+
+def _pick_inbounds(ids) -> list[Inbound]:
+    try:
+        ids = {int(x) for x in ids or []}
+    except (TypeError, ValueError):
+        raise _Refused("inbound_ids: нужен список номеров подключений")
+    if not ids:
+        raise _Refused("Выберите хотя бы одно подключение")
+    found = Inbound.query.filter(Inbound.id.in_(ids)).order_by(Inbound.id).all()
+    if len(found) != len(ids):
+        raise _Refused("Такого подключения уже нет. Обновите страницу.", 404)
+    return found
+
+
+def _free(column, base: str, tail: str = "") -> str:
+    """«Аня», а если занято — «Аня-2», «Аня-3»…
+
+    Xray считает трафик по email, Caddy — по логину, и оба на весь сервер, а не
+    на подключение: у двух записей с одинаковой меткой он засчитался бы каждой.
+    """
+    taken = {(v or "").lower() for (v,) in db.session.query(column)}
+    value, n = base + tail, 1
+    while value.lower() in taken:
+        n += 1
+        value = f"{base}-{n}{tail}"
+    return value
+
+
+def _add_row(inbound: Inbound, shared: dict, data: dict) -> Client:
+    """Запись человека в одном подключении. data — личные поля из запроса."""
+    name = shared["name"]
+    # UUID: пользовательский — только проверка формата; если не прислал,
+    # ниже подставится свежий uuid4().
+    if data.get("uuid"):
+        ok, err = validate_uuid(data["uuid"])
+        if not ok:
+            raise _Refused(err)
+
+    # Email используется как stats-ключ Xray. Жёсткий формат не нужен
+    # (xray примет любой непустой текст), но запрещены символы,
+    # ломающие сам формат stats-query (`user>>>email>>>traffic`).
+    email = (data.get("email") or "").strip()
+    if email:
+        ok, err = validate_email(email, strict=False)
+        if not ok:
+            raise _Refused(err)
+        if Client.query.filter_by(inbound_id=inbound.id, email=email).first():
+            # Двух одинаковых email Xray не примет: «User already exists».
+            raise _Refused(f"Клиент с email '{email}' уже существует в этом inbound'е", 409)
+    username = (data.get("username") or "").strip()
+    if username and Client.query.filter_by(inbound_id=inbound.id, username=username).first():
+        raise _Refused(f"Клиент с username '{username}' уже существует в этом inbound'е", 409)
+
+    # Flow допустим только для VLESS+TCP+TLS/Reality (см. _validate_client_flow).
+    flow_err = _validate_client_flow(inbound, data.get("flow"))
+    if flow_err:
+        raise _Refused(flow_err)
+
+    client = Client(
+        inbound_id=inbound.id,
+        uuid=data.get("uuid") or str(uuid_mod.uuid4()),
+        password=data.get("password"),
+        username=username or _free(func.coalesce(Client.username, Client.name), name),
+        email=email or _free(Client.email, name, "@panel"),
+        flow=data.get("flow"),
+        **shared,
+    )
+    # SSH-узел: клиенту нужна ключевая пара. Публичный ключ уедет в
+    # authorized_keys системной учётки, приватный — в ссылку.
+    # Клиент может принести СВОЙ публичный ключ (`ssh_public_key` в запросе) —
+    # тогда приватный не генерируем и не храним вовсе: это строго безопаснее,
+    # просто ссылку в таком случае придётся собирать вручную.
+    if inbound.engine == "ssh":
+        from app.core import ssh as ssh_core
+        provided = (data.get("ssh_public_key") or "").strip()
+        if provided:
+            if not ssh_core.is_valid_public_key(provided):
+                raise _Refused(
+                    "ssh_public_key не похож на строку authorized_keys. "
+                    "Поддерживаются ssh-ed25519 и ecdsa-sha2-nistp256/384; "
+                    "ssh-rsa не принимаем — OpenSSH ≥8.8 по умолчанию "
+                    "отклоняет его подпись."
+                )
+            client.ssh_public_key = provided
+        else:
+            pair = ssh_core.generate_keypair(comment=client.username)
+            if pair is None:
+                raise _Refused(
+                    "Не удалось сгенерировать SSH-ключ (ssh-keygen). "
+                    "Создайте ключ сами и передайте ssh_public_key.", 500)
+            client.ssh_private_key, client.ssh_public_key = pair
+
+    db.session.add(client)
+    db.session.flush()
+    return client
+
+
+def _not_twice(name: str, inbounds: list[Inbound]):
+    """Второй раз того же человека в то же подключение не заводим."""
+    for ib in inbounds:
+        if Client.query.filter_by(inbound_id=ib.id, name=name).first():
+            raise _Refused(f"«{name}» уже есть в подключении {ib.tag}. Назовите иначе "
+                           "или добавьте подключения в карточке этого человека.", 409)
+
+
+def _set_connections(c: Client, want: list[Inbound]) -> tuple[Client, set[str]]:
+    """Оставить человеку ровно эти подключения.
+
+    Ключи в остальных подключениях не меняются, ссылка подписки тоже. Трафик
+    убранного переходит к оставшемуся: иначе лимит обходился бы перестановкой.
+    Возвращает запись, которая точно осталась, и затронутые движки.
+    """
+    rows = c.person()
+    if not c.share_token:
+        c.share_token = str(uuid_mod.uuid4())
+    ids, have = {ib.id for ib in want}, {r.inbound_id for r in rows}
+    added = [ib for ib in want if ib.id not in have]
+    gone = [r for r in rows if r.inbound_id not in ids]
+    engines = {ib.engine for ib in added} | {r.inbound.engine for r in gone}
+    shared = {k: getattr(c, k) for k in _SHARED}
+    left = [r for r in rows if r not in gone] + [_add_row(ib, shared, {}) for ib in added]
+    keep = c if c in left else left[0]
+    for r in gone:
+        keep.traffic_used_up = (keep.traffic_used_up or 0) + (r.traffic_used_up or 0)
+        keep.traffic_used_down = (keep.traffic_used_down or 0) + (r.traffic_used_down or 0)
+        TrafficStat.query.filter_by(client_id=r.id).update({"client_id": keep.id}, synchronize_session=False)
+        db.session.delete(r)
+    return keep, engines
+
+
+def _apply(engines: set[str]) -> str:
+    """Применить изменения человека одним заходом: «xray» применяет и Caddy."""
+    from app.core.apply_runner import start_apply
+    if "ssh" in engines and len(engines) > 1:
+        from app.core.ssh import apply_ssh_config
+        apply_ssh_config()          # только записывает список учёток
+    return start_apply(next(e for e in ("xray", "naive", "ssh") if e in engines))
+
+
+def _answer(c: Client, apply_id: str) -> dict:
+    d = c.to_dict()
+    d["link"] = generate_link(c, c.inbound)
+    d["apply_id"] = apply_id
+    return d
+
+
+# ---------------------------------------------------------------------------
 # CRUD endpoints
 # ---------------------------------------------------------------------------
 
@@ -365,110 +562,39 @@ def list_clients(ib_id):
 @bp.post("/inbound/<int:ib_id>")
 @login_required
 def create_client(ib_id):
+    """Человек с одним подключением."""
     inbound = Inbound.query.get_or_404(ib_id)
     data = request.get_json(force=True)
-
-    name = data.get("name", "").strip()
-    if not name:
-        return jsonify({"error": "Поле name обязательно"}), 400
-
-    # UUID: пользовательский — только проверка формата; если не прислал —
-    # генератор в Client(uuid=...) ниже подставит свежий uuid4().
-    if data.get("uuid"):
-        ok, err = validate_uuid(data["uuid"])
-        if not ok:
-            return jsonify({"error": err}), 400
-
-    # Email используется как stats-ключ Xray. Жёсткий формат не нужен
-    # (xray примет любой непустой текст), но запрещены символы,
-    # ломающие сам формат stats-query (`user>>>email>>>traffic`).
-    email = (data.get("email") or f"{name}@panel").strip()
-    if data.get("email"):
-        ok, err = validate_email(data["email"], strict=False)
-        if not ok:
-            return jsonify({"error": err}), 400
-
-    # Защита от дубликатов email и username в рамках одного инбаунда.
-    # Xray не допускает двух клиентов с одинаковым email — xray run -test
-    # упадёт с "User already exists". Ловим это здесь до commit.
-    existing_email = Client.query.filter_by(inbound_id=ib_id, email=email).first()
-    if existing_email:
-        return jsonify({"error": f"Клиент с email \'{email}\' уже существует в этом inbound'е"}), 409
-
-    username = (data.get("username") or name).strip()
-    existing_username = Client.query.filter_by(inbound_id=ib_id, username=username).first()
-    if existing_username:
-        return jsonify({"error": f"Клиент с username \'{username}\' уже существует в этом inbound'е"}), 409
-
-    # Flow допустим только для VLESS+TCP+TLS/Reality (см. _validate_client_flow).
-    flow_err = _validate_client_flow(inbound, data.get("flow"))
-    if flow_err:
-        return jsonify({"error": flow_err}), 400
-
-    expire_at = None
-    try:
-        if data.get("expire_days"):
-            expire_at = datetime.now(timezone.utc) + timedelta(days=int(data["expire_days"]))
-        elif data.get("expire_at"):
-            expire_at = datetime.fromisoformat(data["expire_at"])
-    except (ValueError, TypeError):
-        return jsonify({"error": "Неверный формат expire_days/expire_at"}), 400
-
-    client = Client(
-        inbound_id=ib_id,
-        name=name,
-        uuid=data.get("uuid") or str(uuid_mod.uuid4()),
-        password=data.get("password"),
-        username=username,
-        email=email,
-        flow=data.get("flow"),
-        expire_at=expire_at,
-        traffic_limit_up=_parse_bytes(data.get("traffic_limit_up", 0)),
-        traffic_limit_down=_parse_bytes(data.get("traffic_limit_down", 0)),
-        # share_token: если передан явно (например, чтобы привязать клиента к
-        # существующей "группе подписки" этого же человека) — используем его.
-        # Иначе оставляем default из модели (UUID), который сгенерится в БД.
-        share_token=data.get("share_token") or str(uuid_mod.uuid4()),
-        enabled=data.get("enabled", True),
-    )
-    # SSH-узел: клиенту нужна ключевая пара. Публичный ключ уедет в
-    # authorized_keys системной учётки, приватный — в ссылку.
-    # Клиент может принести СВОЙ публичный ключ (`ssh_public_key` в запросе) —
-    # тогда приватный не генерируем и не храним вовсе: это строго безопаснее,
-    # просто ссылку в таком случае придётся собирать вручную.
-    if inbound.engine == "ssh":
-        from app.core import ssh as ssh_core
-        provided = (data.get("ssh_public_key") or "").strip()
-        if provided:
-            if not ssh_core.is_valid_public_key(provided):
-                return jsonify({"error": (
-                    "ssh_public_key не похож на строку authorized_keys. "
-                    "Поддерживаются ssh-ed25519 и ecdsa-sha2-nistp256/384; "
-                    "ssh-rsa не принимаем — OpenSSH ≥8.8 по умолчанию "
-                    "отклоняет его подпись."
-                )}), 400
-            client.ssh_public_key = provided
-        else:
-            pair = ssh_core.generate_keypair(comment=username)
-            if pair is None:
-                return jsonify({"error": (
-                    "Не удалось сгенерировать SSH-ключ (ssh-keygen). "
-                    "Создайте ключ сами и передайте ssh_public_key."
-                )}), 500
-            client.ssh_private_key, client.ssh_public_key = pair
-
-    db.session.add(client)
+    shared = _shared(data)
+    if not (data.get("email") and data.get("username")):
+        _not_twice(shared["name"], [inbound])
+    client = _add_row(inbound, shared, data)
     db.session.commit()
 
-    from app.core.apply_runner import start_apply
-    apply_id = start_apply(inbound.engine)
+    apply_id = _apply({inbound.engine})
     log_action("client.create", target_type="client",
                target_id=client.id, target_name=client.name,
                details={"inbound_tag": inbound.tag})
-    d = client.to_dict()
-    d["link"] = generate_link(client, inbound)
-    d["apply_id"] = apply_id
-    return jsonify(d), 201
+    return jsonify(_answer(client, apply_id)), 201
+
+
+@bp.post("/person")
+@login_required
+def create_person():
+    """Человек с несколькими подключениями (inbound_ids) и одной ссылкой.
+    Ключи, логины и пароли панель придумывает сама."""
+    data = request.get_json(force=True)
+    shared = _shared(data)
+    inbounds = _pick_inbounds(data.get("inbound_ids"))
+    _not_twice(shared["name"], inbounds)
+    rows = [_add_row(ib, shared, {}) for ib in inbounds]
+    db.session.commit()
+
+    apply_id = _apply({ib.engine for ib in inbounds})
+    log_action("client.create", target_type="client",
+               target_id=rows[0].id, target_name=rows[0].name,
+               details={"inbound_tag": ", ".join(ib.tag for ib in inbounds)})
+    return jsonify(_answer(rows[0], apply_id)), 201
 
 
 @bp.get("/<int:client_id>")
@@ -483,6 +609,9 @@ def get_client(client_id):
 @bp.put("/<int:client_id>")
 @login_required
 def update_client(client_id):
+    """Имя, срок, лимит и доступ меняются у человека целиком; email, логин,
+    пароль и flow — только у этой записи. inbound_ids — какие подключения
+    оставить человеку (без него набор не меняется)."""
     c = Client.query.get_or_404(client_id)
     data = request.get_json(force=True)
 
@@ -501,53 +630,54 @@ def update_client(client_id):
         if flow_err:
             return jsonify({"error": flow_err}), 400
 
-    for field in ["name", "username", "email", "flow", "enabled"]:
+    for field in ["username", "email", "flow"]:
         if field in data:
             setattr(c, field, data[field])
     # Only update password if non-empty string provided
     if data.get("password"):
         c.password = data["password"]
 
-    try:
-        if data.get("expire_days"):          # None, 0, "" all skip
-            c.expire_at = datetime.now(timezone.utc) + timedelta(days=int(data["expire_days"]))
-        elif "expire_at" in data:
-            c.expire_at = datetime.fromisoformat(data["expire_at"]) if data["expire_at"] else None
-    except (ValueError, TypeError):
-        return jsonify({"error": "Неверный формат expire_days/expire_at"}), 400
+    common = {k: data[k] for k in ("name", "enabled") if k in data}
+    if data.get("expire_days") or "expire_at" in data:   # expire_days: None, 0, "" all skip
+        common["expire_at"] = _expire_at(data)
+    for k in ("traffic_limit_up", "traffic_limit_down"):
+        if k in data:
+            common[k] = _parse_bytes(data[k])
+    rows = c.person()
+    for r in rows:
+        for k, v in common.items():
+            setattr(r, k, v)
 
-    if "traffic_limit_up" in data:
-        c.traffic_limit_up = _parse_bytes(data["traffic_limit_up"])
-    if "traffic_limit_down" in data:
-        c.traffic_limit_down = _parse_bytes(data["traffic_limit_down"])
-
+    engines = {r.inbound.engine for r in rows}
+    if "inbound_ids" in data:
+        c, touched = _set_connections(c, _pick_inbounds(data["inbound_ids"]))
+        engines |= touched
     db.session.commit()
 
-    from app.core.apply_runner import start_apply
-    apply_id = start_apply(c.inbound.engine)
+    apply_id = _apply(engines)
     log_action("client.update", target_type="client",
                target_id=c.id, target_name=c.name,
                details={"fields": list(data.keys())})
-    d = c.to_dict()
-    d["link"] = generate_link(c, c.inbound)
-    d["apply_id"] = apply_id
-    return jsonify(d)
+    return jsonify(_answer(c, apply_id))
 
 
 @bp.delete("/<int:client_id>")
 @login_required
 def delete_client(client_id):
+    """Удалить человека со всеми его подключениями. Одно подключение убирает
+    update_client (inbound_ids)."""
     c = Client.query.get_or_404(client_id)
-    inbound = c.inbound
-    snapshot = {"id": c.id, "name": c.name, "inbound_tag": inbound.tag}
-    db.session.delete(c)
+    name, rows = c.name, c.person()
+    engines = {r.inbound.engine for r in rows}
+    tags = ", ".join(r.inbound.tag for r in rows)
+    for r in rows:
+        db.session.delete(r)
     db.session.commit()
 
-    from app.core.apply_runner import start_apply
-    apply_id = start_apply(inbound.engine)
+    apply_id = _apply(engines)
     log_action("client.delete", target_type="client",
-               target_id=snapshot["id"], target_name=snapshot["name"],
-               details={"inbound_tag": snapshot["inbound_tag"]})
+               target_id=client_id, target_name=name,
+               details={"inbound_tag": tags})
     return jsonify({"ok": True, "apply_id": apply_id})
 
 
@@ -555,13 +685,15 @@ def delete_client(client_id):
 @login_required
 def reset_traffic(client_id):
     c = Client.query.get_or_404(client_id)
+    rows = c.person()
     # Запомним сколько было сброшено — это часто бывает важно в аудите
-    prev = {"up": c.traffic_used_up, "down": c.traffic_used_down}
-    c.reset_traffic()
+    prev = {"reset_up": sum(r.traffic_used_up or 0 for r in rows),
+            "reset_down": sum(r.traffic_used_down or 0 for r in rows)}
+    for r in rows:
+        r.reset_traffic()
     db.session.commit()
     log_action("client.reset_traffic", target_type="client",
-               target_id=c.id, target_name=c.name,
-               details={"reset_up": prev["up"], "reset_down": prev["down"]})
+               target_id=c.id, target_name=c.name, details=prev)
     return jsonify({"ok": True, "client": c.to_dict()})
 
 
@@ -569,15 +701,17 @@ def reset_traffic(client_id):
 @login_required
 def toggle_client(client_id):
     c = Client.query.get_or_404(client_id)
-    c.enabled = not c.enabled
+    rows = c.person()
+    on = not any(r.enabled for r in rows)
+    for r in rows:
+        r.enabled = on
     db.session.commit()
 
-    from app.core.apply_runner import start_apply
-    apply_id = start_apply(c.inbound.engine)
+    apply_id = _apply({r.inbound.engine for r in rows})
     log_action("client.toggle", target_type="client",
                target_id=c.id, target_name=c.name,
-               details={"enabled": c.enabled})
-    return jsonify({"enabled": c.enabled, "apply_id": apply_id})
+               details={"enabled": on})
+    return jsonify({"enabled": on, "apply_id": apply_id})
 
 
 @bp.post("/<int:client_id>/rotate-token")
@@ -587,7 +721,9 @@ def rotate_token(client_id):
     Используется, когда клиент потерял ссылку или нужно отозвать доступ.
     """
     c = Client.query.get_or_404(client_id)
-    c.share_token = str(uuid_mod.uuid4())
+    token = str(uuid_mod.uuid4())
+    for r in c.person():
+        r.share_token = token
     db.session.commit()
     log_action("client.rotate_token", target_type="client",
                target_id=c.id, target_name=c.name)

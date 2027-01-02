@@ -165,6 +165,37 @@ const settle = () => new Promise(r => later(r, 25));
   await press('ppl', 'zero', [1]);
   await press('ppl', 'del', [1]);
 
+  // ── Один человек, несколько подключений, одна ссылка ──────────
+  const count = (t, re) => (t.match(re) || []).length, named = n => P.people().find(c => c.name === n);
+  P.open('ppl');
+  if (count(defs.ppl.list(P.st), />Марат</g) !== 1) fault('человек с двумя подключениями стоит в списке дважды');
+  P.open('ppl', { flt: '2' });
+  if (!/>Марат</.test(defs.ppl.list(P.st))) fault('фильтр не нашёл человека по второму подключению');
+  P.open('trf', { tab: 'who' });
+  if (count(defs.trf.list(P.st), />Марат</g) !== 1) fault('в «Трафике» один человек стоит дважды');
+  P.open('ppl', { sel: '2', f: { qkind: 'link' } });
+  if (count(look('прямые ссылки двух подключений'), /data-a="fs:lcon:/g) !== 2) fault('прямую ссылку второго подключения не взять');
+  await press('ppl', 'tg', [2]);
+  if (named('Марат').rows.some(c => c.enabled)) fault('доступ закрылся не во всех подключениях');
+  await press('ppl', 'tg', [2]);
+
+  P.open('ppl', { add: true, f: { name: 'Семья', con: '1', con2: true, _more: true } });
+  h = look('новый человек, два подключения');
+  if (/data-i="email"/.test(h)) fault('у двух подключений просят одну метку');
+  await press('ppl', 'save');
+  if (!named('Семья') || named('Семья').rows.length !== 2) fault('человек с двумя подключениями не добавился');
+  const was = named('Семья').id;
+  await press('ppl', 'edit', [was]);
+  P.st.f.con1 = false;
+  P.st.f.con3 = true;
+  if (!/через разные серверы/.test(look('подключения с разным выходом'))) fault('не сказано, что приложение само не переключится');
+  await press('ppl', 'save', [was]);
+  if (named('Семья').rows.map(c => c.inbound_id).sort().join() !== '2,3') fault('подключения человека не поменялись');
+  P.open('ppl', { sel: String(was) });
+  if (!/<h3>Семья</.test(look('карточка по старому номеру'))) fault('карточка потерялась вместе с убранным подключением');
+  await press('ppl', 'del', [named('Семья').id]);
+  if (named('Семья')) fault('человек удалился не целиком');
+
   for (const k of ['site', 'behind', 'naive', 'wstls', 'trojan', 'hand']) {
     const n = D.inb.length;
     P.open('con', { add: true });

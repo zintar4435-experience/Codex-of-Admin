@@ -201,7 +201,7 @@ def summary():
     if devices.find_watch(request.headers.get("Authorization")) is None:
         return _unplugged()
     now = datetime.now(timezone.utc)
-    people = Client.query.all()
+    people = Client.people(Client.query.all())
     up, down = db.session.query(
         func.sum(TrafficStat.delta_up), func.sum(TrafficStat.delta_down)
     ).filter(TrafficStat.recorded_at >= now - timedelta(hours=24)).one()
@@ -210,7 +210,7 @@ def summary():
         "now": int(now.timestamp()),
         "ip": relays_core.target_ip(),
         "status": system.fresh_status(),
-        "people": {"total": len(people), "on": sum(p.is_active for p in people)},
+        "people": {"total": len(people), "on": sum(any(c.is_active for c in p) for p in people)},
         "inbounds_on": Inbound.query.filter_by(enabled=True).count(),
         "day": {"up": int(up or 0), "down": int(down or 0)},
         "relays": [{"id": r.id, "name": r.name, "role": r.role or "vpn", "silent": _silent(r, now),

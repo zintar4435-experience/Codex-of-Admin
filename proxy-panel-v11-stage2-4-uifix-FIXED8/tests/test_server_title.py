@@ -53,7 +53,8 @@ def test_title_reaches_the_app(admin, person):
 def test_names_never_repeat(client, person):
     Setting.set("server_title", "Германия")
     person("vless", "naive", "vless")
-    assert _sub(client)[1] == ["Германия · VLESS 1", "Германия · NaiveProxy", "Германия · VLESS 2"]
+    # NaiveProxy запасной: в списке он последний, когда бы его ни создали.
+    assert _sub(client)[1] == ["Германия · VLESS 1", "Германия · VLESS 2", "Германия · NaiveProxy"]
 
 
 def test_switched_off_connection_does_not_count(client, person):
