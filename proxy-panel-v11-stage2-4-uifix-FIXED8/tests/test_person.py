@@ -324,7 +324,7 @@ def test_merge_when_both_have_the_connection(admin, cons, used):
     """Подключение уже включили переключателем: пустая запись лишняя."""
     a, b = _apart(admin, cons)
     b.traffic_used_down = GB
-    extra = Client(name="Аня", inbound_id=cons[1], username="Аня-2", email="Аня-2@panel",
+    extra = Client(name="Аня", inbound_id=cons[1], username="Аня-3", email="Аня-3@panel",
                    share_token=a.share_token, traffic_used_down=GB if used else 0)
     db.session.add(extra)
     db.session.commit()
