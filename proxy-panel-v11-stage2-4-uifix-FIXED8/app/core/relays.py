@@ -96,8 +96,11 @@ def _client_port(ib: Inbound) -> int | None:
 
 def forward_ports() -> list[int]:
     """TCP-порты включённых подключений, которые пересылает промежуточный
-    сервер. Без 22 (ssh самого промежуточного сервера)."""
+    сервер, и порт панели: через него ходит мастер-приложение. Без 22 (ssh
+    самого промежуточного сервера)."""
     ports: set[int] = set()
+    if (Setting.get("panel_domain", "") or "").strip():
+        ports.add(443)
     for ib in Inbound.query.filter_by(enabled=True).all():
         try:
             port = _client_port(ib)
@@ -242,6 +245,12 @@ def _active_relays() -> list[tuple[str, str]]:
         if is_valid_host(h) and h not in [x[1] for x in out]:
             out.append((r.name, h))
     return out
+
+
+def app_paths() -> list[str]:
+    """Через какие адреса мастер-приложению пробовать дойти до панели, если
+    напрямую не пускают. Трёх хватает, и рисунок с кодом остаётся крупным."""
+    return [h for _, h in _active_relays()][:3]
 
 
 def subscription_header() -> str | None:

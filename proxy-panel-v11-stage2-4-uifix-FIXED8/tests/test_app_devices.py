@@ -314,3 +314,23 @@ def test_section_inside_the_app_has_no_home_screen(owner, paired):
     for page in (ask(owner, "GET", "/relays"), paired.ask("GET", "/dashboard")):
         page = page.get_data(as_text=True)
         assert 'class="st"' in page and '"app": false' in page
+
+
+# --- дорога в обход ----------------------------------------------------------
+
+def test_app_learns_the_way_around(owner, phone, server):
+    """Напрямую до панели могут не пускать: адреса промежуточных приложение
+    узнаёт из кода, а потом из каждой сводки."""
+    from app.core import relays
+    vpn = Relay(name="Первый", token="a" * 32, host="1.1.1.1", enabled=True)
+    db.session.add_all([
+        vpn,
+        Relay(name="Подписка", token="b" * 32, host="8.8.8.8", enabled=True, role="sub"),
+        Relay(name="Выключен", token="c" * 32, host="8.8.4.4", enabled=False)])
+    db.session.commit()
+    r = ask(owner, "POST", "/api/devices/code", json={"password": PASSWORD}).get_json()
+    assert r["text"] == f"{DOMAIN}#{r['code']}#1.1.1.1"
+    assert phone.pair(r["code"]).get_json()["via"] == ["1.1.1.1"]
+    assert summary(phone, phone.watch).get_json()["via"] == ["1.1.1.1"]
+    # Порт панели пересылается, даже если подключений на нём нет.
+    assert Inbound.query.count() == 0 and "ports=443\n" in relays.config_text(vpn)

@@ -88,7 +88,10 @@ def new_code():
     code = devices.make_code(current_user.id)
     db.session.commit()
     log_action("device.code")
-    return jsonify({"code": code, "text": f"{domain}#{code}", "expires_in": devices.CODE_TTL})
+    # Первый раз приложение знает только то, что в коде: дорогу в обход оно тоже
+    # берёт отсюда.
+    text = "#".join(filter(None, [domain, code, ",".join(relays_core.app_paths())]))
+    return jsonify({"code": code, "text": text, "expires_in": devices.CODE_TTL})
 
 
 @bp.delete("/<device_id>")
@@ -109,7 +112,8 @@ def delete_device(device_id: str):
 def _about() -> dict:
     from app.api.system import _panel_version
     return {"api": devices.API, "version": _panel_version(), "domain": devices.domain(),
-            "title": Setting.get("server_title", "") or ""}
+            "title": Setting.get("server_title", "") or "",
+            "via": relays_core.app_paths()}
 
 
 @app_bp.before_request
