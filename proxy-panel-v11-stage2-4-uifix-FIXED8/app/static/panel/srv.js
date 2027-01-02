@@ -204,7 +204,7 @@
     'auth.onboarding_handoff': ['Вход после подключения домена', 'y'], 'auth.recovery_code_used': ['Вход по запасному коду', 'o'],
     'auth.2fa_enabled': ['Включён вход по коду', 'y'], 'auth.2fa_disabled': ['Отключён вход по коду', 'r'],
     'inbound.create': ['Создано подключение', 'y'], 'inbound.update': ['Изменено подключение'], 'inbound.delete': ['Удалено подключение', 'r'], 'inbound.exit': ['Изменён выход у подключения'],
-    'client.create': ['Добавлен человек', 'y'], 'client.update': ['Изменён человек'], 'client.delete': ['Удалён человек', 'r'],
+    'client.create': ['Добавлен человек', 'y'], 'client.update': ['Изменён человек'], 'client.delete': ['Удалён человек', 'r'], 'client.merge': ['Объединены записи человека', 'y'],
     'client.reset_traffic': ['Обнулён трафик', 'o'], 'client.rotate_token': ['Сменена ссылка', 'o'],
     'rule.create': ['Создано правило', 'y'], 'rule.update': ['Изменено правило'], 'rule.delete': ['Удалено правило', 'r'],
     'security.preset_enable': ['Включено готовое правило', 'y'], 'security.preset_disable': ['Выключено готовое правило', 'o'],

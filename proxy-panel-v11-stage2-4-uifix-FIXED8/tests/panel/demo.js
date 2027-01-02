@@ -19,6 +19,7 @@
     ['Тимур', 2, 103, 9.8, 100, 30], ['Ноутбук', 1, 21.5, 7.7, 0, null], ['Гость', 4, 0, 0, 0, -2],
     ['<img src=x onerror=alert(1)>', 3, 0, 0, 0, null],       // чужое имя с разметкой: должно остаться просто текстом
     ['Марат', 2, 5.5, .4, 100, 45, 1],       // второе подключение того же Марата: ссылка одна
+    ['Оля', 1, 4.2, .3, 0, null],            // та же Оля, но записана отдельно: панель предложит объединить
   ];
   const cl = who.map(([name, ib, down, up, lim, days, same], i) => ({
     id: i + 1, inbound_id: ib, name, uuid: `00000000-0000-4000-8000-00000000000${i}`, username: 'user' + i, email: `user${i}@panel.local`, password: 'demo', flow: ib === 1 ? 'xtls-rprx-vision' : null, has_ssh_key: false,
@@ -99,6 +100,11 @@
     ['GET', '/api/clients/', () => cl],
     ['POST', '/api/clients/inbound/(\\d+)', (b, ib) => ok({ id: join(b, [+ib]) })],
     ['POST', '/api/clients/person', b => ok({ id: join(b, b.inbound_ids) })],
+    ['POST', '/api/clients/merge', b => ok({ ids: b.groups.map(g => {
+      const a = g.map(mates), c = a[0][0];
+      a.slice(1).forEach(rows => rows.forEach(x => Object.assign(x, { name: c.name, share_token: c.share_token })));
+      return c.id;
+    }) })],
     ['POST', '/api/clients/(\\d+)/toggle', (b, id) => { const a = mates(id), on = !a.some(c => c.enabled); a.forEach(c => { c.enabled = on; }); return ok({ enabled: on }); }],
     ['POST', '/api/clients/(\\d+)/reset-traffic', (b, id) => { mates(id).forEach(c => Object.assign(c, { traffic_used_up: 0, traffic_used_down: 0, is_over_limit: false })); return ok(); }],
     ['POST', '/api/clients/(\\d+)/rotate-token', (b, id) => { const t = 'demo-' + Date.now(); mates(id).forEach(c => { c.share_token = t; }); return ok(); }],

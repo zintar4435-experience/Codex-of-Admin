@@ -32,7 +32,7 @@ from flask_login import login_required
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.models import (
-    db, Client, ExternalOutbound, Inbound, OutboundGroup, Relay, RoutingRule,
+    db, Client, ExternalOutbound, Inbound, OldLink, OutboundGroup, Relay, RoutingRule,
 )
 from app.core.audit import log_action
 
@@ -134,6 +134,8 @@ def export_all():
         "inbound_count": len(inbounds),
         "client_count": sum(len(ib.clients) for ib in inbounds),
         "inbounds": [_inbound_export(ib) for ib in inbounds],
+        # Прежние ссылки объединённых людей: без них у человека пропала бы подписка.
+        "old_links": [{"token": o.token, "share_token": o.share_token} for o in OldLink.query.all()],
         # Промежуточные серверы: без токенов агенты
         # после восстановления потеряли бы связь с панелью.
         "relays": [
@@ -593,6 +595,12 @@ def import_all():
         errors.append(f"правила не восстановлены: {type(e).__name__}")
     if created_exits or created_rules or data.get("exits") or data.get("routing_rules"):
         engines_touched.add("xray")
+
+    for od in data.get("old_links") or []:
+        pair = [od.get(k) for k in ("token", "share_token")] if isinstance(od, dict) else []
+        if pair and all(isinstance(v, str) and _SHARE_TOKEN_RE.fullmatch(v) for v in pair) \
+                and (mode == "replace" or db.session.get(OldLink, pair[0]) is None):
+            db.session.merge(OldLink(token=pair[0], share_token=pair[1]))
 
     # Промежуточные серверы — по токену: есть такой — пропускаем (skip) или
     # обновляем (replace), нет — создаём. Мусорные записи молча пропускаем.

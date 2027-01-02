@@ -17,7 +17,7 @@ import base64
 from datetime import timezone
 from flask import Blueprint, abort, Response, request
 
-from app.models import (Client, Inbound, RoutingRule, Setting,
+from app.models import (db, Client, Inbound, OldLink, RoutingRule, Setting,
                         ROUTING_ACTION_INBOUND, ROUTING_ACTION_OUTBOUND)
 from app.api.clients import generate_link
 from app.core import relays as relays_core
@@ -51,6 +51,15 @@ def check():
                     headers={"Coc-Sub": "1", "Cache-Control": "no-store"})
 
 
+def _rows(token: str) -> list[Client]:
+    """Записи по ссылке. Прежняя ссылка объединённого человека тоже годится."""
+    found = Client.query.filter_by(share_token=token).all()
+    if not found:
+        old = db.session.get(OldLink, token)
+        found = Client.query.filter_by(share_token=old.share_token).all() if old else []
+    return found
+
+
 @bp.get("/<token>")
 def subscription(token: str):
     # Базовая защита от мусорных запросов: токен — это UUID, длина 36.
@@ -59,7 +68,7 @@ def subscription(token: str):
     if not token or not (16 <= len(token) <= 64):
         abort(404)
 
-    clients = Client.query.filter_by(share_token=token).all()
+    clients = _rows(token)
     if not clients:
         abort(404)
     clients.sort(key=lambda c: (_FIRST.get(c.inbound.engine, 9) if c.inbound else 9, c.id))

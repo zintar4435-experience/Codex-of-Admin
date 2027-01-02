@@ -196,6 +196,26 @@ const settle = () => new Promise(r => later(r, 25));
   await press('ppl', 'del', [named('Семья').id]);
   if (named('Семья')) fault('человек удалился не целиком');
 
+  // ── Один человек записан дважды: панель предлагает объединить ─
+  const many = n => P.people().filter(c => c.name === n);
+  P.open('ppl');
+  if (many('Оля').length !== 2 || !/data-a="join"/.test(look('одинаковые имена'))) fault('не предложено объединить записи');
+  await press('ppl', 'edit', [3]);
+  P.st.f.con1 = true;
+  if (!/data-a="with:3"/.test(look('включают подключение, где человек уже есть'))) fault('не сказано, что человек там уже записан');
+  await press('ppl', 'join');
+  if (!/data-a="ff:j3"/.test(look('объединить одинаковые имена'))) fault('в списке на объединение нет нужного человека');
+  await press('ppl', 'merge');
+  if (many('Оля').length !== 1 || many('Оля')[0].rows.length !== 2) fault('записи не объединились');
+  P.open('ppl');
+  if (/data-a="join"/.test(look('после объединения'))) fault('предлагает объединить ещё раз');
+  await press('ppl', 'with', [7]);
+  look('объединить с другим');
+  P.st.f.with = '5';
+  if (!/data-a="merge:7"/.test(look('объединить с другим, выбран'))) fault('нет кнопки «Объединить»');
+  await press('ppl', 'merge', [7]);
+  if (!named('Ноутбук') || named('Ноутбук').rows.length !== 2 || named('Лена, работа')) fault('люди с разными именами не объединились');
+
   for (const k of ['site', 'behind', 'naive', 'wstls', 'trojan', 'hand']) {
     const n = D.inb.length;
     P.open('con', { add: true });

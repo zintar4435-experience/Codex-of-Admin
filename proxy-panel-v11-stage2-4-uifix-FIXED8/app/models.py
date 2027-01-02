@@ -315,6 +315,20 @@ class Client(db.Model):
         }
 
 
+class OldLink(db.Model):
+    """Прежняя ссылка подписки. Человека объединили с другим, а ссылка у него
+    на руках осталась: она открывает подписку того, с кем объединили."""
+    __tablename__ = "old_links"
+
+    token = db.Column(db.String(64), primary_key=True)
+    share_token = db.Column(db.String(64), nullable=False, index=True)
+
+    @classmethod
+    def forget(cls, share_token):
+        """Ссылку отозвали или человека удалили: прежние тоже не работают."""
+        cls.query.filter_by(share_token=share_token).delete(synchronize_session=False)
+
+
 # ---------------------------------------------------------------------------
 # Traffic stats (historical snapshots)
 # ---------------------------------------------------------------------------

@@ -12,7 +12,7 @@ from flask import Blueprint, request, jsonify
 from flask_login import login_required
 from sqlalchemy import func
 
-from app.models import db, Client, Inbound, Setting, TrafficStat
+from app.models import db, Client, Inbound, OldLink, Setting, TrafficStat
 from app.core import server_region
 from app.core.audit import log_action
 from app.core.input_validators import validate_uuid, validate_email
@@ -500,6 +500,10 @@ def _set_connections(c: Client, want: list[Inbound]) -> tuple[Client, set[str]]:
         c.share_token = str(uuid_mod.uuid4())
     ids, have = {ib.id for ib in want}, {r.inbound_id for r in rows}
     added = [ib for ib in want if ib.id not in have]
+    for ib in added:
+        if Client.query.filter_by(inbound_id=ib.id, name=c.name).first():
+            raise _Refused(f"«{c.name}» уже есть в подключении {ib.tag}. Если это один человек, "
+                           "нажмите в его карточке «Объединить с другим».", 409)
     gone = [r for r in rows if r.inbound_id not in ids]
     engines = {ib.engine for ib in added} | {r.inbound.engine for r in gone}
     shared = {k: getattr(c, k) for k in _SHARED}
@@ -511,6 +515,80 @@ def _set_connections(c: Client, want: list[Inbound]) -> tuple[Client, set[str]]:
         TrafficStat.query.filter_by(client_id=r.id).update({"client_id": keep.id}, synchronize_session=False)
         db.session.delete(r)
     return keep, engines
+
+
+def _merge(ids: list) -> list[Client]:
+    """Записанные по отдельности → один человек. Остаётся первый: его имя и
+    ссылка. Прежние ссылки остальных открывают ту же подписку, ключи и логины
+    не меняются, срок и лимит берём самые щедрые: связь ни у кого не пропадает.
+    """
+    people: list[list[Client]] = []
+    for n in ids:
+        c = db.session.get(Client, n) if isinstance(n, int) else None
+        if c is None:
+            raise _Refused("Такого человека уже нет. Обновите страницу.", 404)
+        if not any(c in p for p in people):
+            people.append(c.person())
+    if len(people) < 2:
+        raise _Refused("Выберите двух человек")
+
+    # Оба есть в одном подключении: лишней считаем запись, которой ни разу не
+    # пользовались. Обе в деле — решает владелец.
+    rows: dict[int, Client] = {}
+    extra = []
+    for r in (r for p in people for r in p):
+        twin = rows.setdefault(r.inbound_id, r)
+        if twin is not r:
+            idle = next((x for x in (r, twin) if _unused(x)), None)
+            if idle is None:
+                raise _Refused(f"«{r.name}» и «{twin.name}» оба пользуются подключением {r.inbound.tag}. "
+                               "Уберите его у одного из них («Изменить» → «Подключения») и повторите.", 409)
+            extra.append(idle)
+            rows[r.inbound_id] = r if idle is twin else twin
+
+    def limit(key: str) -> int:
+        each = [getattr(p[0], key) or 0 for p in people]
+        return sum(each) if all(each) else 0
+
+    first = people[0][0]
+    until = [p[0].expire_at for p in people]
+    shared = {
+        "name": first.name,
+        "share_token": first.share_token or str(uuid_mod.uuid4()),
+        "enabled": any(r.enabled for p in people for r in p),
+        "expire_at": max(until) if all(until) else None,
+        "traffic_limit_up": limit("traffic_limit_up"),
+        "traffic_limit_down": limit("traffic_limit_down"),
+    }
+    for old in [p[0].share_token for p in people[1:]]:
+        if old:
+            OldLink.query.filter_by(share_token=old).update(
+                {"share_token": shared["share_token"]}, synchronize_session=False)
+            db.session.merge(OldLink(token=old, share_token=shared["share_token"]))
+    for r in extra:
+        db.session.delete(r)
+    db.session.flush()
+
+    marks = set()
+    for r in rows.values():
+        if r.name != shared["name"]:
+            # Пустые логин и метка берутся из имени, а оно сейчас сменится.
+            r.email = r.email or r.name
+            if r.inbound.protocol in ("naive", "socks"):
+                r.username = r.username or r.name
+        if r.inbound.engine == "xray":
+            # Одна метка на двоих: Xray засчитал бы трафик каждого обоим.
+            if (r.email or r.name).lower() in marks:
+                r.email = _free(Client.email, shared["name"], "@panel")
+            marks.add((r.email or r.name).lower())
+        for k, v in shared.items():
+            setattr(r, k, v)
+    return list(rows.values())
+
+
+def _unused(c: Client) -> bool:
+    return not (c.traffic_used_up or c.traffic_used_down
+                or TrafficStat.query.filter_by(client_id=c.id).first())
 
 
 def _apply(engines: set[str]) -> str:
@@ -597,6 +675,25 @@ def create_person():
     return jsonify(_answer(rows[0], apply_id)), 201
 
 
+@bp.post("/merge")
+@login_required
+def merge_people():
+    """Объединить записи одного человека. groups — [[номер, номер], …]: первый
+    в каждой группе остаётся. Группы применяются одним заходом."""
+    groups = (request.get_json(force=True) or {}).get("groups")
+    if not isinstance(groups, list) or not groups or not all(isinstance(g, list) for g in groups):
+        raise _Refused("groups: нужен список групп")
+    done = [_merge(g) for g in groups]
+    db.session.commit()
+
+    apply_id = _apply({r.inbound.engine for rows in done for r in rows})
+    for rows in done:
+        log_action("client.merge", target_type="client",
+                   target_id=rows[0].id, target_name=rows[0].name,
+                   details={"inbound_tag": ", ".join(r.inbound.tag for r in rows)})
+    return jsonify({"ids": [rows[0].id for rows in done], "apply_id": apply_id})
+
+
 @bp.get("/<int:client_id>")
 @login_required
 def get_client(client_id):
@@ -670,6 +767,7 @@ def delete_client(client_id):
     name, rows = c.name, c.person()
     engines = {r.inbound.engine for r in rows}
     tags = ", ".join(r.inbound.tag for r in rows)
+    OldLink.forget(c.share_token)
     for r in rows:
         db.session.delete(r)
     db.session.commit()
@@ -722,6 +820,7 @@ def rotate_token(client_id):
     """
     c = Client.query.get_or_404(client_id)
     token = str(uuid_mod.uuid4())
+    OldLink.forget(c.share_token)
     for r in c.person():
         r.share_token = token
     db.session.commit()
